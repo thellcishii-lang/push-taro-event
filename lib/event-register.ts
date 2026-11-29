@@ -11,6 +11,7 @@
 import { createHash } from 'node:crypto';
 import { FieldValue } from 'firebase-admin/firestore';
 import { db, messaging } from './firebase-admin';
+import { isPortalEventMuted, recordPortalMembership } from './portal';
 import {
   EVENT_SUBCOLLECTIONS,
   EventConfig,
@@ -133,9 +134,21 @@ export async function registerEventVisitor(
   });
   await batch.commit();
 
+  // マルチテナント（ポータル）の参加先リストへ記録する（失敗しても
+  // 登録自体は成立させる）。
+  try {
+    await recordPortalMembership(memberId, eventId);
+  } catch (error) {
+    console.warn('[portal] 参加先の記録に失敗:', error);
+  }
+
   // 配信は言語別 FCM トピック宛て。失敗しても登録自体は成立させる。
   // 言語が変わった再登録では、旧言語のトピックから外して付け替える。
-  try {
+  // ポータルで通知オフの間は付け直さない。
+  const portalMuted = await isPortalEventMuted(eventId, memberId).catch(
+    () => false,
+  );
+  if (!portalMuted) try {
     if (previousLang && previousLang !== lang) {
       await messaging.unsubscribeFromTopic(
         [input.fcmToken],
@@ -244,7 +257,10 @@ export async function updateSubscriberLanguage(
   await ref.update({ lang, updatedAt: FieldValue.serverTimestamp() });
 
   const token = typeof data.fcmToken === 'string' ? data.fcmToken : '';
-  if (token) {
+  const portalMuted = token
+    ? await isPortalEventMuted(eventId, memberId).catch(() => false)
+    : false;
+  if (token && !portalMuted) {
     try {
       await messaging.unsubscribeFromTopic([token], localeTopic(eventId, previous));
       await messaging.subscribeToTopic([token], localeTopic(eventId, lang));
