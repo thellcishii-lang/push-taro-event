@@ -25,10 +25,12 @@ timingSafeEqual,
 import { FieldValue} from 'firebase-admin/firestore';
 import { db} from './firebase-admin';
 import {
+EVENT_COUPONS_COLLECTION,
 EVENT_EXHIBITORS_COLLECTION,
 createExhibitor,
 type EventExhibitor,
 } from './event-coupon';
+import { EVENT_SUBCOLLECTIONS } from './event';
 import { resolveLocale, type Locale} from './i18n';
 import { sendEmail} from './mailer';
 import { APP_ORIGIN, resolveAppOrigin } from './app-origin';
@@ -194,6 +196,13 @@ email: string | null;
 accessCodeHash: string | null;
 }
 
+/** 削除ガードで見る履歴の件数（いずれか1件でもあれば削除不可）。 */
+export interface ExhibitorHistoryCounts {
+coupons: number;
+claims: number;
+billings: number;
+}
+
 /** このモジュールが使う保存層の最小インターフェース（テストで差し替え可能にする）。 */
 export interface ExhibitorAccessStore {
 findByEmail(
@@ -214,6 +223,16 @@ exhibitorId: string,
 encodedHash: string,
 ): Promise<void>;
 setEmail(eventId: string, exhibitorId: string, email: string): Promise<void>;
+setProfile(
+eventId: string,
+exhibitorId: string,
+profile: { name: string; email: string },
+): Promise<void>;
+deleteExhibitor(eventId: string, exhibitorId: string): Promise<void>;
+getHistoryCounts(
+eventId: string,
+exhibitorId: string,
+): Promise<ExhibitorHistoryCounts>;
 }
 
 function exhibitorsRef(eventId: string) {
@@ -222,6 +241,12 @@ return db
 .doc(eventId)
 .collection(EVENT_EXHIBITORS_COLLECTION);
 }
+
+// 出店者課金の記録コレクション（所有は lib/event-billing.ts の
+// SHOP_BILLINGS_COLLECTION / BILLING_PAYMENTS_COLLECTION と一致させること）。
+// 削除ガードの件数確認でのみ使う。
+const SHOP_BILLINGS_COLLECTION = 'shopBillings';
+const BILLING_PAYMENTS_COLLECTION = 'billingPayments';
 
 function mapStored(
 id: string,
@@ -267,6 +292,59 @@ await exhibitorsRef(eventId)
 },
 async setEmail(eventId, exhibitorId, email) {
 await exhibitorsRef(eventId).doc(exhibitorId).update({ email});
+},
+async setProfile(eventId, exhibitorId, profile) {
+const ref = exhibitorsRef(eventId).doc(exhibitorId);
+const snap = await ref.get();
+const previousName = snap.exists ? String(snap.data()?.name ?? '') : '';
+await ref.update({ name: profile.name, email: profile.email });
+// クーポンは出店者名を保持している（検索・一覧用）ため、改名時は
+// その出店者のクーポン側の名前も追随させる。
+if (snap.exists && previousName !== profile.name) {
+const couponsSnap = await db
+.collection('events')
+.doc(eventId)
+.collection(EVENT_COUPONS_COLLECTION)
+.where('exhibitorId', '==', exhibitorId)
+.get();
+if (!couponsSnap.empty) {
+const batch = db.batch();
+for (const doc of couponsSnap.docs) {
+batch.update(doc.ref, { exhibitorName: profile.name });
+}
+await batch.commit();
+}
+}
+},
+async deleteExhibitor(eventId, exhibitorId) {
+await exhibitorsRef(eventId).doc(exhibitorId).delete();
+},
+async getHistoryCounts(eventId, exhibitorId) {
+const eventDoc = db.collection('events').doc(eventId);
+const [couponsSnap, claimsSnap, billingDoc, paymentsSnap] =
+await Promise.all([
+eventDoc
+.collection(EVENT_COUPONS_COLLECTION)
+.where('exhibitorId', '==', exhibitorId)
+.count()
+.get(),
+eventDoc
+.collection(EVENT_SUBCOLLECTIONS.claims)
+.where('exhibitorId', '==', exhibitorId)
+.count()
+.get(),
+eventDoc.collection(SHOP_BILLINGS_COLLECTION).doc(exhibitorId).get(),
+eventDoc
+.collection(BILLING_PAYMENTS_COLLECTION)
+.where('exhibitorId', '==', exhibitorId)
+.count()
+.get(),
+]);
+return {
+coupons: couponsSnap.data().count,
+claims: claimsSnap.data().count,
+billings: (billingDoc.exists ? 1 : 0) + paymentsSnap.data().count,
+};
 },
 };
 
@@ -574,4 +652,85 @@ await reissueExhibitorPassword(
 { eventId: input.eventId, exhibitorId: exhibitor.id, eventName: input.eventName},
 deps,
 );
+}
+
+// ─── 編集・削除（主催者操作） ───
+
+export interface UpdateExhibitorProfileResult {
+exhibitorId: string;
+name: string;
+email: string;
+}
+
+/**
+* 出店者の登録情報（名前・メールアドレス）の編集（主催者操作）。
+* 間違えて登録した内容を主催者が直すためのもの。
+* - 検証は登録と同じ: 名前必須、メール必須・形式チェック（いずれも 400）。
+* - メールが他の出店者と重なる場合は 409（編集時の競合として返す。
+*   登録時の重複が 400 なのとは意図的に変えている）。
+* - アクセスコード（パスワード）のハッシュには触らない。メールを変えると
+*   ログイン ID が新しいメールになるが、パスワードはそのまま使える。
+*/
+export async function updateExhibitorProfile(
+input: { eventId: string; exhibitorId: string; name: string; email: string },
+deps: ExhibitorAccessDeps = defaultDeps,
+): Promise<UpdateExhibitorProfileResult> {
+const exhibitor = await deps.store.getById(input.eventId, input.exhibitorId);
+if (!exhibitor) throw new ExhibitorAccessError('出店者が見つかりません', 404);
+const name = input.name.trim();
+if (!name) throw new ExhibitorAccessError('出店者名が必要です', 400);
+const rawEmail = input.email.trim();
+if (!rawEmail) throw new ExhibitorAccessError('メールアドレスが必要です', 400);
+const email = normalizeExhibitorEmail(rawEmail);
+if (!isValidExhibitorEmail(email)) {
+throw new ExhibitorAccessError('メールアドレスの形式が正しくありません', 400);
+}
+if (email !== exhibitor.email) {
+const duplicate = await deps.store.findByEmail(input.eventId, email);
+if (duplicate && duplicate.id !== exhibitor.id) {
+throw new ExhibitorAccessError(
+'そのメールアドレスはこのイベントで既に登録されています',
+409,
+);
+}
+}
+await deps.store.setProfile(input.eventId, exhibitor.id, { name, email });
+return { exhibitorId: exhibitor.id, name, email };
+}
+
+/**
+* 出店者の削除（主催者操作）。間違えて登録した出店者を消すためのもの。
+* クーポン・取得/消込記録・出店者課金の記録が1件でもある出店者は、
+* 履歴を守るため削除できない（409 で理由を返す）。
+* 削除するのは出店者ドキュメントだけ（履歴類は上記ガードで残る）。
+*/
+export async function deleteExhibitorRecord(
+input: { eventId: string; exhibitorId: string },
+deps: ExhibitorAccessDeps = defaultDeps,
+): Promise<void> {
+const exhibitor = await deps.store.getById(input.eventId, input.exhibitorId);
+if (!exhibitor) throw new ExhibitorAccessError('出店者が見つかりません', 404);
+const history = await deps.store.getHistoryCounts(
+input.eventId,
+exhibitor.id,
+);
+if (history.coupons > 0) {
+throw new ExhibitorAccessError(
+'クーポンが登録されているため削除できません',
+409,
+);
+}
+if (history.claims > 0) {
+throw new ExhibitorAccessError(
+'クーポンの取得・消込履歴があるため削除できません',
+409,
+);
+}
+if (history.billings > 0) {
+throw new ExhibitorAccessError(
+'出店者課金の記録があるため削除できません',
+409,
+);
+}
+await deps.store.deleteExhibitor(input.eventId, exhibitor.id);
 }
