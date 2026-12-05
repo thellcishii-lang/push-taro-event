@@ -379,6 +379,132 @@ describe('authenticateExhibitor', () => {
   });
 });
 
+describe('同じメールを2イベントに登録した場合', () => {
+  it('各イベントのコードはそのイベントでだけ通り、相手のイベントでは通らない', async () => {
+    // 本物の保存層はイベント配下のコレクションを引く（イベントで閉じて
+    // いる）ので、fake もイベント単位で記録を分ける。
+    const byEvent = new Map<string, Map<string, FakeRecord>>();
+    let nextId = 1;
+    const sent: Array<{ to: string; subject: string; html: string }> = [];
+    const recordsOf = (eventId: string) => {
+      let records = byEvent.get(eventId);
+      if (!records) {
+        records = new Map();
+        byEvent.set(eventId, records);
+      }
+      return records;
+    };
+    const store: ExhibitorAccessDeps['store'] = {
+      findByEmail: vi.fn(async (eventId: string, email: string) => {
+        for (const record of recordsOf(eventId).values()) {
+          if (record.email === email) return { ...record };
+        }
+        return null;
+      }),
+      getById: vi.fn(async (eventId: string, exhibitorId: string) => {
+        const record = recordsOf(eventId).get(exhibitorId);
+        return record ? { ...record } : null;
+      }),
+      createExhibitor: vi.fn(
+        async (
+          eventId: string,
+          input: { name: string; email: string; lang: 'ja' },
+        ) => {
+          const id = `exhibitor-${nextId++}`;
+          recordsOf(eventId).set(id, {
+            id,
+            name: input.name,
+            email: input.email,
+            accessCodeHash: null,
+            lang: input.lang,
+          });
+          return { id };
+        },
+      ),
+      setAccessCodeHash: vi.fn(
+        async (eventId: string, exhibitorId: string, encodedHash: string) => {
+          const record = recordsOf(eventId).get(exhibitorId);
+          if (record) record.accessCodeHash = encodedHash;
+        },
+      ),
+      setEmail: vi.fn(
+        async (eventId: string, exhibitorId: string, email: string) => {
+          const record = recordsOf(eventId).get(exhibitorId);
+          if (record) record.email = email;
+        },
+      ),
+      setProfile: vi.fn(
+        async (
+          eventId: string,
+          exhibitorId: string,
+          profile: { name: string; email: string },
+        ) => {
+          const record = recordsOf(eventId).get(exhibitorId);
+          if (record) {
+            record.name = profile.name;
+            record.email = profile.email;
+          }
+        },
+      ),
+      deleteExhibitor: vi.fn(async (eventId: string, exhibitorId: string) => {
+        recordsOf(eventId).delete(exhibitorId);
+      }),
+      getHistoryCounts: vi.fn(async () => ({
+        coupons: 0,
+        claims: 0,
+        billings: 0,
+      })),
+    };
+    const sendMail = vi.fn(
+      async (args: { to: string; subject: string; html: string }) => {
+        sent.push(args);
+        return { success: true };
+      },
+    );
+    const deps = { store, sendMail } as ExhibitorAccessDeps;
+
+    const EVENT_B = 'event-2';
+    const a = await registerExhibitor(
+      { eventId: EVENT_ID, name: 'Aの出店者', email: EMAIL },
+      deps,
+    );
+    const b = await registerExhibitor(
+      { eventId: EVENT_B, name: 'Bの出店者', email: EMAIL },
+      deps,
+    );
+    const codeA = codeFromMail(sent[0].html);
+    const codeB = codeFromMail(sent[1].html);
+
+    // 自分のイベントのコードでは、そのイベントの出店者として入れる
+    await expect(
+      authenticateExhibitor(
+        { eventId: EVENT_ID, email: EMAIL, code: codeA },
+        deps,
+      ),
+    ).resolves.toMatchObject({ exhibitorId: a.exhibitorId });
+    await expect(
+      authenticateExhibitor(
+        { eventId: EVENT_B, email: EMAIL, code: codeB },
+        deps,
+      ),
+    ).resolves.toMatchObject({ exhibitorId: b.exhibitorId });
+    // 相手のイベントのコードでは入れない（セッションがイベントを
+    // またがないことの土台）
+    await expect(
+      authenticateExhibitor(
+        { eventId: EVENT_ID, email: EMAIL, code: codeB },
+        deps,
+      ),
+    ).resolves.toBeNull();
+    await expect(
+      authenticateExhibitor(
+        { eventId: EVENT_B, email: EMAIL, code: codeA },
+        deps,
+      ),
+    ).resolves.toBeNull();
+  });
+});
+
 describe('reissueExhibitorPassword', () => {
   it('再発行すると旧コードが失効し、新コードがメールで届く', async () => {
     const { deps, sent } = fakeDeps();
