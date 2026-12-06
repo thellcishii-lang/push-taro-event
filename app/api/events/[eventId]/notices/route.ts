@@ -10,6 +10,7 @@ import { EVENT_SUBCOLLECTIONS } from '@/lib/event';
 import { memberIdForPhone } from '@/lib/event-coupon';
 import { getEvent } from '@/lib/event-store';
 import { buildNotices, listCampaigns } from '@/lib/event-push';
+import { refreshUnifiedPortalTile } from '@/lib/portal-link';
 import { isLocale, resolveLocale } from '@/lib/i18n';
 
 export const dynamic = 'force-dynamic';
@@ -73,6 +74,16 @@ export async function GET(
     });
   } catch (error) {
     console.warn('[portal] 最終確認時刻の記録に失敗:', error);
+  }
+
+  // 共通ポータル（push-taro.com）のバッジも最新の件数に寄せる。
+  // イベントトップの表示で呼ばれるため、ここが件数同期の機会になる
+  // （件数が前回送信値と同じなら送らない。失敗しても取得自体は
+  // 成立させる。シークレット未設定なら送信自体を行わない）。
+  try {
+    await refreshUnifiedPortalTile(eventId, memberId);
+  } catch (error) {
+    console.warn('[portal-link] 共通ポータルのバッジ同期に失敗:', error);
   }
 
   return NextResponse.json({ notices });

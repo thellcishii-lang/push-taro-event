@@ -29,6 +29,7 @@ import {
 import { trySendFinalReportEmail } from './event-report-send';
 import { findOrganizerByOwnerUid } from './organizers';
 import { cancelEventSubscriptionsForFinalization } from './event-billing';
+import { removeUnifiedPortalTiles } from './portal-link';
 
 export { EVENT_SUBCOLLECTIONS };
 export type { EventSubcollection };
@@ -142,6 +143,42 @@ async function drainSubscribers(
   return { deleted, exhausted: true };
 }
 
+/**
+ * 本人確認レコード（members）専用のチャンク削除。
+ * チャンクごとに「共通ポータルのタイル削除 → ドキュメント削除」の順で
+ * 処理する（削除が先だと memberId の一覧を失い、向こう側に残した
+ * タイルの控えを消せなくなる）。タイル削除はベストエフォート:
+ * 失敗しても削除は進める（シークレット未設定なら送信自体を行わない）。
+ * 終了処理・日次リセット（full-daily）のどちらでも、本人データが
+ * 消えるタイミングでタイルも一緒に消える。
+ */
+async function drainMembers(
+  collectionRef: FirebaseFirestore.CollectionReference,
+  eventId: string,
+  budget: number,
+): Promise<DrainResult> {
+  let deleted = 0;
+  while (deleted < budget) {
+    const limit = Math.min(DELETE_CHUNK_SIZE, budget - deleted);
+    const snap = await collectionRef.limit(limit).get();
+    if (snap.empty) return { deleted, exhausted: false };
+    try {
+      await removeUnifiedPortalTiles(
+        eventId,
+        snap.docs.map((doc) => doc.id),
+      );
+    } catch (error) {
+      console.warn('[portal-link] 共通ポータルのタイル削除をスキップ:', error);
+    }
+    const batch = db.batch();
+    snap.docs.forEach((doc) => batch.delete(doc.ref));
+    await batch.commit();
+    deleted += snap.size;
+    if (snap.size < limit) return { deleted, exhausted: false };
+  }
+  return { deleted, exhausted: true };
+}
+
 export interface EventResetResult {
   eventId: string;
   kind: 'daily' | 'finalize';
@@ -177,7 +214,9 @@ async function executeClear(
     const result =
       name === EVENT_SUBCOLLECTIONS.subscribers
         ? await drainSubscribers(ref, event.id, remainingBudget)
-        : await drainCollection(ref, remainingBudget);
+        : name === EVENT_SUBCOLLECTIONS.members
+          ? await drainMembers(ref, event.id, remainingBudget)
+          : await drainCollection(ref, remainingBudget);
     deletedByCollection[name] = result.deleted;
     remainingBudget -= result.deleted;
     if (result.exhausted) completed = false;
