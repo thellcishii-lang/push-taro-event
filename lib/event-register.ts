@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto';
 import { FieldValue } from 'firebase-admin/firestore';
 import { db, messaging } from './firebase-admin';
 import { isPortalEventMuted, recordPortalMembership } from './portal';
+import { refreshUnifiedPortalTile } from './portal-link';
 import {
   EVENT_SUBCOLLECTIONS,
   EventConfig,
@@ -140,6 +141,14 @@ export async function registerEventVisitor(
     await recordPortalMembership(memberId, eventId);
   } catch (error) {
     console.warn('[portal] 参加先の記録に失敗:', error);
+  }
+
+  // 共通ポータル（push-taro.com）にもタイルを登録する（失敗しても
+  // 登録自体は成立させる。シークレット未設定なら送信自体を行わない）。
+  try {
+    await refreshUnifiedPortalTile(eventId, memberId);
+  } catch (error) {
+    console.warn('[portal-link] 共通ポータルへの登録に失敗:', error);
   }
 
   // 配信は言語別 FCM トピック宛て。失敗しても登録自体は成立させる。

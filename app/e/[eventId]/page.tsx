@@ -208,6 +208,10 @@ export default function EventVisitorPage() {
   const [event, setEvent] = useState<PublicEvent | null>(null);
   const [phase, setPhase] = useState<Phase>('loading');
   const [user, setUser] = useState<User | null>(null);
+  // 共通ポータル連携用の本人キー（memberId = 電話番号の SHA-256 ハッシュ）。
+  // サーバー側の memberIdForPhone と同じ式を端末内で計算する（電話番号
+  // そのものはリンクに載せない）。
+  const [portalIdentityKey, setPortalIdentityKey] = useState<string | null>(null);
   const [locale, setLocale] = useState<Locale>('ja');
   const [phoneNumber, setPhoneNumber] = useState('');
   const [verificationCode, setVerificationCode] = useState('');
@@ -295,6 +299,34 @@ export default function EventVisitorPage() {
       }),
     [],
   );
+
+  // 電話番号認証のユーザーから本人キー（電話番号のハッシュ）を導く。
+  // 共通ポータルへの連携リンクに使うもので、取れなければキー無しで開く。
+  useEffect(() => {
+    let cancelled = false;
+    const phone = user?.phoneNumber;
+    if (!phone) {
+      setPortalIdentityKey(null);
+      return;
+    }
+    (async () => {
+      try {
+        const digest = await crypto.subtle.digest(
+          'SHA-256',
+          new TextEncoder().encode(phone.trim()),
+        );
+        const hex = Array.from(new Uint8Array(digest))
+          .map((b) => b.toString(16).padStart(2, '0'))
+          .join('');
+        if (!cancelled) setPortalIdentityKey(hex);
+      } catch {
+        // ハッシュが取れなくても画面は止めない（キー無しのリンクになる）
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
 
   // 登録済みの端末で開き直したときは、登録フローを出し直さない。
   // 電話認証のセッションが端末に残っていればサーバーに登録状態を確認し、
@@ -728,6 +760,14 @@ export default function EventVisitorPage() {
     (new Date(`${event.endDate}T23:59:59`).getTime() - Date.now()) / 86_400_000,
   );
 
+  // 連携ボタンの行き先は共通ポータル（push-taro.com）。セッション発行の
+  // 入口へ、製品 ID と本人キー（電話番号のハッシュ）を連携パラメータで
+  // 渡す。本人キーが取れていない間はキー無しで開く（向こうで共通会員が
+  // 発行され、この端末の参加先は登録 API 側の同期でも紐付く）。
+  const portalHref = portalIdentityKey
+    ? `https://push-taro.com/api/portal/session?link_product=event&link_key=${portalIdentityKey}`
+    : 'https://push-taro.com/api/portal/session?link_product=event';
+
   return (
     <main
       style={{
@@ -765,7 +805,7 @@ export default function EventVisitorPage() {
           </div>
         </div>
         <a
-          href="/portal"
+          href={portalHref}
           style={{
             flexShrink: 0,
             marginTop: 4,
