@@ -38,12 +38,16 @@ import {
 } from '@/lib/exhibitor-session-uid';
 import PasswordInput from '@/components/PasswordInput';
 import { ChatOverlay } from '@/components/ChatOverlay';
+import ExhibitorAiKeySection from '@/components/ExhibitorAiKeySection';
 import { syncAppBadge } from '@/lib/app-badge';
 
 interface Exhibitor {
   id: string;
   name: string;
   lang: string;
+  chatComment?: string;
+  chatIconUrl?: string | null;
+  billingSuspended?: boolean;
 }
 
 interface OwnCoupon {
@@ -940,6 +944,86 @@ export default function ExhibitorRedeemPage() {
               </article>
             );
           })}
+
+          {/* 自分専用AI（E3）: 編集はAI連携＋プレビューだけ。消込は上の手動UIのまま */}
+          <section style={{ ...cardStyle, padding: 16, marginTop: 28 }}>
+            <h2 style={{ fontSize: 16, fontWeight: 800, margin: 0 }}>
+              {redeemText(locale, 'aiPreviewTitle')}
+            </h2>
+            <p style={{ fontSize: 12.5, color: '#64748b', margin: '6px 0 0', lineHeight: 1.6 }}>
+              {redeemText(locale, 'aiPreviewNote')}
+            </p>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 12,
+                marginTop: 12,
+              }}
+            >
+              {exhibitor.chatIconUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={exhibitor.chatIconUrl}
+                  alt=""
+                  width={48}
+                  height={48}
+                  style={{ borderRadius: '50%', objectFit: 'cover', flexShrink: 0 }}
+                />
+              ) : (
+                <span
+                  aria-hidden="true"
+                  style={{
+                    width: 48,
+                    height: 48,
+                    borderRadius: '50%',
+                    backgroundColor: '#ede9fe',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontSize: 22,
+                    flexShrink: 0,
+                  }}
+                >
+                  🏪
+                </span>
+              )}
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <p style={{ fontSize: 15.5, fontWeight: 800, margin: 0 }}>
+                  {exhibitor.name}
+                </p>
+                <p style={{ fontSize: 13, color: '#475569', margin: '2px 0 0' }}>
+                  {exhibitor.chatComment?.trim()
+                    ? exhibitor.chatComment
+                    : `${redeemText(locale, 'profileChatCommentLabel')}: ${redeemText(locale, 'aiPreviewNotSet')}`}
+                </p>
+              </div>
+            </div>
+            {exhibitor.billingSuspended && (
+              <p
+                style={{
+                  fontSize: 13,
+                  fontWeight: 700,
+                  color: '#b91c1c',
+                  margin: '10px 0 0',
+                  lineHeight: 1.6,
+                }}
+              >
+                {redeemText(locale, 'aiPreviewSuspendedNote')}
+              </p>
+            )}
+          </section>
+
+          <section style={{ ...cardStyle, padding: 16, marginTop: 16 }}>
+            <h2 style={{ fontSize: 16, fontWeight: 800, margin: 0 }}>
+              {redeemText(locale, 'aiKeySectionTitle')}
+            </h2>
+            <ExhibitorAiKeySection
+              eventId={eventId}
+              locale={locale}
+              callApi={callApi}
+            />
+          </section>
         </>
       )}
       {chatOpen && (

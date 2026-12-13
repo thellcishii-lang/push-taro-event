@@ -267,6 +267,16 @@ export function chatImageStoragePath(eventId: string, fileName: string): string 
 }
 
 /**
+ * 自分専用AIの画像アップロードの保存先パス。
+ * 検証はチャット画像と同じ validateChatImage（jpg/png/webp・5MB）。
+ * 返した URL をプロフィールの chatIconUrl 等に設定して使う
+ * （画像は URL 参照で、コードに焼き込まない）。
+ */
+export function aiUploadStoragePath(eventId: string, fileName: string): string {
+  return `events/${eventId}/ai-uploads/${fileName}`;
+}
+
+/**
  * 保存時検証: チャットアイコン画像の URL（任意）。
  * 未指定・空は「アイコンなし」（null）。値がある場合は画像 URL と
  * 同じ規則（https の文字列・長さ上限）で検証する。

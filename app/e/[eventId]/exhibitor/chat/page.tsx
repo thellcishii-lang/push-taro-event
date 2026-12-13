@@ -14,9 +14,10 @@
 // （トーク画面から一覧への戻るボタンは埋め込みでも残す）。
 // 会話は相手が左（アイコン＋名前）、自分が右。入力欄は LINE 式で
 // 「＋」からカメラ/写真（画像メッセージ）を送れる。
-// チャット用の一言（chatComment）の編集欄は、このハブの一覧画面に
-// 付ける（2026-12-07 の追加仕様）。ページ編集とは切り離した
-// チャット側の付属で、保存は exhibitor-me の PATCH を使う。
+// チャット用の一言（chatComment）とアイコンの編集は E3 で
+// 自分専用AI（消込画面のAI連携）へ移した。このハブの一覧画面には
+// 読み取りプレビューとAI連携への案内だけを置く。チャット自体の
+// 送受信と有料有効化（chatActive）は従来どおり手動UI。
 // ログインは消込画面と同じセッション（exhibitor-login の
 // カスタムトークン）をそのまま使う。
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -34,7 +35,6 @@ import {
   sortHubRows,
   type HubRow,
 } from '@/lib/chat-hub';
-import { ChatIconPicker } from '@/components/ChatIconPicker';
 import {
   ChatMessages,
   type ChatMessageItem,
@@ -139,13 +139,6 @@ export default function ExhibitorChatPage() {
   const [messages, setMessages] = useState<MessageItem[]>([]);
   const [busy, setBusy] = useState(false);
   const [actionMessage, setActionMessage] = useState('');
-  // チャット用の一言の編集欄。null の間は要約の現在値をそのまま
-  // 表示し、入力し始めたら下書きを優先する（定期再取得で編集中の
-  // 文字が消えないようにするため）。
-  const [commentDraft, setCommentDraft] = useState<string | null>(null);
-  const [commentBusy, setCommentBusy] = useState(false);
-  const [commentMessage, setCommentMessage] = useState('');
-  const [commentMessageOk, setCommentMessageOk] = useState(true);
   const [roomMessages, setRoomMessages] = useState<OpenMessageItem[]>([]);
   // 消込画面の重ね表示（iframe）の中で開かれた場合は、特設サイト入口を
   // 通常遷移にして iframe の入れ子を作らない（lib/chat-embed.ts 参照）
@@ -349,39 +342,6 @@ export default function ExhibitorChatPage() {
     } finally {
       setBusy(false);
     }
-  };
-
-  const saveComment = async () => {
-    if (commentBusy || !summary) return;
-    const value = commentDraft ?? summary.exhibitor.chatComment;
-    setCommentBusy(true);
-    setCommentMessage('');
-    try {
-      await callApi(`/api/events/${eventId}/exhibitor-me`, {
-        method: 'PATCH',
-        body: JSON.stringify({ chatComment: value }),
-      });
-      // 保存できたら下書きを手放し、要約の新しい値を表示に使う
-      setCommentDraft(null);
-      await loadSummary();
-      setCommentMessageOk(true);
-      setCommentMessage(redeemText(locale, 'chatCommentSaved'));
-    } catch (e) {
-      setCommentMessageOk(false);
-      setCommentMessage(
-        e instanceof Error ? e.message : redeemText(locale, 'chatSendFailed'),
-      );
-    } finally {
-      setCommentBusy(false);
-    }
-  };
-
-  const saveIcon = async (iconUrl: string | null): Promise<void> => {
-    await callApi(`/api/events/${eventId}/exhibitor-me`, {
-      method: 'PATCH',
-      body: JSON.stringify({ chatIconUrl: iconUrl }),
-    });
-    await loadSummary();
   };
 
   const toggleActive = async (next: boolean) => {
@@ -624,70 +584,77 @@ export default function ExhibitorChatPage() {
           {summary && (
             <section style={darkCardStyle}>
               <h2 style={{ fontSize: 15, fontWeight: 800, margin: 0 }}>
-                {redeemText(locale, 'profileChatCommentLabel')}
+                {redeemText(locale, 'aiPreviewTitle')}
               </h2>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 12,
+                  marginTop: 10,
+                }}
+              >
+                {summary.exhibitor.chatIconUrl &&
+                isChatIconImageUrl(summary.exhibitor.chatIconUrl) ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={summary.exhibitor.chatIconUrl}
+                    alt=""
+                    width={44}
+                    height={44}
+                    style={{ borderRadius: '50%', objectFit: 'cover', flexShrink: 0 }}
+                  />
+                ) : (
+                  <span
+                    aria-hidden="true"
+                    style={{ fontSize: 30, flexShrink: 0, lineHeight: 1 }}
+                  >
+                    {chatIconOrDefault(summary.exhibitor.chatIconUrl, '🏮')}
+                  </span>
+                )}
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <p style={{ fontSize: 14.5, fontWeight: 800, margin: 0 }}>
+                    {summary.exhibitor.name}
+                  </p>
+                  <p
+                    style={{
+                      fontSize: 12.5,
+                      color: '#a3a3a3',
+                      margin: '2px 0 0',
+                      lineHeight: 1.6,
+                    }}
+                  >
+                    {summary.exhibitor.chatComment?.trim()
+                      ? summary.exhibitor.chatComment
+                      : `${redeemText(locale, 'profileChatCommentLabel')}: ${redeemText(locale, 'aiPreviewNotSet')}`}
+                  </p>
+                </div>
+              </div>
               <p
                 style={{
                   fontSize: 12.5,
                   color: '#a3a3a3',
-                  marginTop: 6,
+                  marginTop: 10,
                   lineHeight: 1.6,
                 }}
               >
-                {redeemText(locale, 'profileChatCommentNote')}
+                {redeemText(locale, 'aiEditViaAiNote')}
               </p>
-              <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
-                <input
-                  type="text"
-                  value={commentDraft ?? summary.exhibitor.chatComment}
-                  maxLength={60}
-                  onChange={(e) => setCommentDraft(e.target.value)}
-                  style={{
-                    flex: 1,
-                    minWidth: 0,
-                    padding: '9px 12px',
-                    fontSize: 14,
-                    borderRadius: 10,
-                    border: '1px solid #404040',
-                    backgroundColor: '#262626',
-                    color: '#f5f5f5',
-                    boxSizing: 'border-box',
-                  }}
-                />
-                <button
-                  type="button"
-                  style={{ ...smallButtonStyle, flexShrink: 0 }}
-                  disabled={commentBusy}
-                  onClick={() => void saveComment()}
-                >
-                  {redeemText(locale, 'chatCommentSaveButton')}
-                </button>
-              </div>
-              {commentMessage && (
-                <p
-                  style={{
-                    fontSize: 12.5,
-                    color: commentMessageOk ? '#4ade80' : '#f87171',
-                    marginTop: 8,
-                  }}
-                >
-                  {commentMessage}
-                </p>
+              {/* 埋め込み表示では消込画面の重ね表示の中なので、消込画面への
+                  リンクは出さない（閉じれば下の消込画面に戻る） */}
+              {!embedded && (
+              <a
+                href={`/e/${eventId}/redeem`}
+                style={{
+                  ...smallButtonStyle,
+                  display: 'inline-block',
+                  marginTop: 10,
+                  textDecoration: 'none',
+                }}
+              >
+                {redeemText(locale, 'aiEditOpenButton')}
+              </a>
               )}
-            </section>
-          )}
-
-          {summary && (
-            <section style={darkCardStyle}>
-              <ChatIconPicker
-                locale={locale}
-                dict="redeem"
-                tone="dark"
-                iconUrl={summary.exhibitor.chatIconUrl ?? null}
-                fallbackEmoji="🏮"
-                uploadImage={uploadImage}
-                onSaveIcon={saveIcon}
-              />
             </section>
           )}
 
