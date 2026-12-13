@@ -17,7 +17,11 @@ import {
   MAX_COUPONS_PER_EVENT,
   isValidResetTime,
   EVENT_SUBCOLLECTIONS,
+  normalizeAppIconUrl,
+  normalizeBandDisplayName,
   normalizeEventLinks,
+  parseAppIconUrl,
+  parseBandDisplayName,
   parseEventLinks,
   receivesCapsPropagation,
 } from './event';
@@ -49,6 +53,9 @@ function toEventConfig(id: string, data: FirebaseFirestore.DocumentData): EventC
     admissionQrEnabled: data.admissionQrEnabled === true,
     // 主催者リンクは導入前のイベントには項目自体が無い
     links: parseEventLinks(data.links),
+    // ホーム画面アイコン・帯の表示名は導入前のイベントには項目自体が無い
+    appIconUrl: parseAppIconUrl(data.appIconUrl),
+    bandDisplayName: parseBandDisplayName(data.bandDisplayName),
     couponCap: data.couponCap ?? MAX_COUPONS_PER_EVENT,
     // チャット設定は導入前のイベントには項目自体が無い（全オフに倒す）
     chat: parseEventChatSettings(data.chat),
@@ -85,6 +92,8 @@ export async function createEvent(input: CreateEventInput): Promise<EventConfig>
     defaultLocale: input.defaultLocale ?? DEFAULT_LOCALE,
     admissionQrEnabled: input.admissionQrEnabled ?? false,
     links: normalizeEventLinks(input.links),
+    appIconUrl: normalizeAppIconUrl(input.appIconUrl),
+    bandDisplayName: normalizeBandDisplayName(input.bandDisplayName),
     couponCap: input.couponCap ?? MAX_COUPONS_PER_EVENT,
     chat: input.chat
       ? normalizeEventChatSettings(input.chat)
@@ -247,6 +256,8 @@ export type UpdateEventInput = Partial<
     | 'defaultLocale'
     | 'admissionQrEnabled'
     | 'links'
+    | 'appIconUrl'
+    | 'bandDisplayName'
     | 'couponCap'
     | 'chat'
     | 'backupRetentionDays'
@@ -280,6 +291,16 @@ export async function updateEvent(
   // 主催者リンクは検証してから正規化した形で保存する
   const links =
     patch.links !== undefined ? normalizeEventLinks(patch.links) : undefined;
+  // ホーム画面アイコン・帯の表示名も検証してから正規化した形で保存する
+  // （未指定は現在値を維持し、null・空文字は未設定に戻す）
+  const appIconUrl =
+    patch.appIconUrl !== undefined
+      ? normalizeAppIconUrl(patch.appIconUrl)
+      : undefined;
+  const bandDisplayName =
+    patch.bandDisplayName !== undefined
+      ? normalizeBandDisplayName(patch.bandDisplayName)
+      : undefined;
   if (
     patch.startDate !== undefined &&
     patch.endDate !== undefined &&
@@ -293,6 +314,8 @@ export async function updateEvent(
     .update({
       ...patch,
       ...(links !== undefined ? { links } : {}),
+      ...(appIconUrl !== undefined ? { appIconUrl } : {}),
+      ...(bandDisplayName !== undefined ? { bandDisplayName } : {}),
       ...(chat !== undefined ? { chat } : {}),
       updatedAt: FieldValue.serverTimestamp(),
     });

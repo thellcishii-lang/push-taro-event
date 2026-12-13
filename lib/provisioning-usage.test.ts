@@ -20,6 +20,8 @@ function eventWith(status: EventConfig['status']): EventConfig {
     defaultLocale: 'ja',
     admissionQrEnabled: false,
     links: [],
+    appIconUrl: null,
+    bandDisplayName: null,
     couponCap: 100,
     chat: emptyEventChatSettings(),
     backupRetentionDays: 30,

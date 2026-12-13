@@ -11,8 +11,12 @@
 // アコーディオンにする（100件あっても縦に伸びないように）。
 // 取得状態は画面を開いている間15秒ごと＋タブ復帰時に再取得し、
 // 消込が手動リロードなしで「使用済み」に切り替わるようにしている。
+// 上部の入口はタイル列（初詣ベース移植 E4）: 取得済み・カタログ・
+// お知らせ・チャット・入場用QR・案内PDF・リンク・言語を2列タイルで
+// 並べ、セクションはアコーディオン式に1つだけ開く。帯（ヒーロー）
+// には表示名（主催者設定、未設定はイベント名）が出る。
 // 見た目は承認済みモック（来場者 v2）準拠: ブランド行＋薄紫のイベント
-// カード（言語はピル選択）、取得済みカードはQR常時表示、登録フェーズでは
+// カード、取得済みカードはQR常時表示、登録フェーズでは
 // 画面下に固定したプッシュ有効化バナーが登録ボタンになる。
 // 結果・エラーの文は、操作した場所のすぐ近くに出す（ページ末尾には出さない）。
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -30,6 +34,14 @@ import { uiText } from '@/lib/ui-text';
 import { buildCouponGroups } from '@/lib/coupon-groups';
 import { QRCodeSVG } from 'qrcode.react';
 import { ChatOverlay } from '@/components/ChatOverlay';
+import { useEventHomeIcon } from '@/components/EventHomeIcon';
+import { resolveBandDisplayName } from '@/lib/event';
+import {
+  buildVisitorTiles,
+  toggleTileSection,
+  type VisitorTile,
+  type VisitorTileId,
+} from '@/lib/visitor-tiles';
 import { syncAppBadge } from '@/lib/app-badge';
 import { Html5Qrcode } from 'html5-qrcode';
 
@@ -49,6 +61,10 @@ interface PublicEvent {
   admissionQrEnabled: boolean;
   /** 主催者リンク（最大3件）。未登録なら空で、画面に何も出さない */
   links?: PublicEventLink[];
+  /** 帯の表示名。未設定は null で、帯にはイベント名が出る */
+  bandDisplayName?: string | null;
+  /** ホーム画面アイコン。未設定は null で既定アイコンになる */
+  appIconUrl?: string | null;
   /** チャットボタンを出すかどうか（マスター・表示・機能の合成） */
   chatVisible?: boolean;
 }
@@ -164,6 +180,85 @@ const feedbackStyle: React.CSSProperties = {
   whiteSpace: 'pre-wrap',
 };
 
+// 上部タイル列（初詣ベース移植 E4）。タイルは2列グリッドで、
+// 高さは全タイル 112px に固定して大きさをそろえる（中身の行数で
+// 背がバラつかないようにする。初詣のタイル完成形と同じ寸法）。
+// 閉じているタイルは薄紫の地＋ブランド色の文字、開いている
+// タイルはブランド色まで濃くして白文字＋内側の影で「押し込まれた」
+// 状態に見せる。
+const topTileGridStyle: React.CSSProperties = {
+  display: 'grid',
+  gridTemplateColumns: '1fr 1fr',
+  gap: 10,
+  marginTop: 20,
+};
+
+const topTileStyle: React.CSSProperties = {
+  position: 'relative',
+  display: 'flex',
+  flexDirection: 'column',
+  alignItems: 'center',
+  justifyContent: 'center',
+  gap: 6,
+  width: '100%',
+  height: 112,
+  padding: '14px 8px',
+  fontSize: 14,
+  fontWeight: 800,
+  borderRadius: 16,
+  border: '1px solid #ddd6fe',
+  background: CARD_GRADIENT,
+  color: VIOLET,
+  boxShadow:
+    '0 4px 10px rgba(15, 23, 42, 0.18), 0 1px 2px rgba(15, 23, 42, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.8)',
+  cursor: 'pointer',
+  textDecoration: 'none',
+  textAlign: 'center',
+  boxSizing: 'border-box',
+};
+
+// 開いているセクションタイル: ブランド色まで濃くし、影を内側に寄せて
+// 少し沈ませる。濃い地なので文字は白にそろえる。
+const topTileOpenStyle: React.CSSProperties = {
+  ...topTileStyle,
+  background: `linear-gradient(180deg, ${VIOLET_BRIGHT} 0%, ${VIOLET} 100%)`,
+  color: '#ffffff',
+  boxShadow:
+    'inset 0 3px 8px rgba(15, 23, 42, 0.35), inset 0 -1px 0 rgba(255, 255, 255, 0.25), 0 1px 2px rgba(15, 23, 42, 0.10)',
+  transform: 'translateY(1px)',
+};
+
+const topTileIconStyle: React.CSSProperties = {
+  fontSize: 22,
+  lineHeight: 1.2,
+};
+
+// セクションタイルの補助行（件数と開閉の向き）。
+const sectionTileMetaStyle: React.CSSProperties = {
+  fontSize: 12,
+  fontWeight: 700,
+  color: '#7c5a2e',
+  whiteSpace: 'nowrap',
+};
+
+// 開いているタイルの補助行も白文字にそろえる。
+const sectionTileOpenMetaStyle: React.CSSProperties = {
+  ...sectionTileMetaStyle,
+  color: '#ffffff',
+};
+
+// 開いた中身の頭に置く「閉じる」ボタン。
+const sectionCloseButtonStyle: React.CSSProperties = {
+  padding: '7px 14px',
+  fontSize: 13,
+  fontWeight: 700,
+  color: VIOLET,
+  backgroundColor: '#ffffff',
+  border: `1px solid ${VIOLET}`,
+  borderRadius: 999,
+  cursor: 'pointer',
+};
+
 function PinLogo() {
   return (
     <div
@@ -225,20 +320,33 @@ export default function EventVisitorPage() {
   // チャット（登録済み＋チャット表示オンのときだけ入口を出す）
   const [chatOpen, setChatOpen] = useState(false);
   const [chatUnread, setChatUnread] = useState(0);
+  // タイルで開閉するセクション。アコーディオン式で、同時に開けるのは
+  // 1つだけ（別のタイルを押すと今開いているものが閉じる）。既定は
+  // すべて閉じた状態。
+  const [openSection, setOpenSection] = useState<VisitorTileId | null>(null);
+  // 開いた中身の先頭（閉じるボタンの位置）へのスクロール先。
+  const openContentRef = useRef<HTMLDivElement | null>(null);
+  // セクションを開いたら、開いた中身の頭が見える位置までスクロール
+  // する（タイル列の下に展開しても、押した人は中身の頭から見られる）。
+  useEffect(() => {
+    if (!openSection) return;
+    const el = openContentRef.current;
+    if (el && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }, [openSection]);
 
   // iPhone で「ホーム画面に追加」したときに Web アプリとして開かれるよう、
   // このイベント専用の manifest（start_url = このページ）を差し込む。
   // manifest が無いと新しい iOS では Safari のブックマーク扱いになり、
   // スタンドアローン判定が false のまま通知登録が止まってしまう。
-  useEffect(() => {
-    const link = document.createElement('link');
-    link.rel = 'manifest';
-    link.href = `/api/manifest/event/${eventId}`;
-    document.head.appendChild(link);
-    return () => {
-      link.remove();
-    };
-  }, [eventId]);
+  // 主催者がホーム画面アイコンを設定したイベントでは、
+  // apple-touch-icon もその画像に差し替わる（共通処理:
+  // components/EventHomeIcon.tsx）。
+  useEventHomeIcon(eventId, {
+    appIconUrl: event?.appIconUrl ?? null,
+    manifestHref: `/api/manifest/event/${eventId}`,
+  });
 
   useEffect(() => {
     let cancelled = false;
@@ -573,6 +681,14 @@ export default function EventVisitorPage() {
     setQrScanning(false);
   }, []);
 
+  // 入場用QRのタイルを閉じたら、カメラと編集中の状態も畳む
+  // （読み取り用の要素が消えたままカメラだけ残らないようにする）。
+  useEffect(() => {
+    if (openSection === 'qr') return;
+    void stopQrCamera();
+    setQrEditing(false);
+  }, [openSection, stopQrCamera]);
+
   const startQrCamera = async () => {
     setQrFeedback(null);
     try {
@@ -720,6 +836,67 @@ export default function EventVisitorPage() {
     ? `https://push-taro.com/api/portal/session?link_product=event&link_key=${memberId}`
     : 'https://push-taro.com/api/portal/session?link_product=event';
 
+  // 上部タイル列に出すタイル（表示条件と並び順は lib/visitor-tiles.ts）。
+  // 会員向けセクションは、従来どおりログイン済みで登録中・登録完了の
+  // ときだけ出す。案内PDF・主催者リンク・言語は登録前から見える。
+  // チャットはフローティングボタンと同じ条件（登録完了＋表示オン）。
+  const tiles = buildVisitorTiles({
+    memberVisible: Boolean(user && (phase === 'register' || phase === 'done')),
+    myClaimsCount: myClaims.length,
+    couponsCount: coupons.length,
+    noticesCount: notices.length,
+    chatAvailable: Boolean(phase === 'done' && event.chatVisible),
+    chatUnreadCount: chatUnread,
+    infoPdfsCount: infoPdfs.length,
+    linksCount: event.links?.length ?? 0,
+    admissionQrEnabled: event.admissionQrEnabled,
+    admissionQrStored: admissionQr?.stored === true,
+  });
+
+  // アコーディオン式の開閉（同時に開けるのは1つだけ）。
+  const toggleSection = (key: VisitorTileId) => {
+    setOpenSection((prev) => toggleTileSection(prev, key));
+  };
+  const closeSection = () => setOpenSection(null);
+
+  // 開いた中身の頭に置く閉じる行（タイルをもう一度押しても閉じられる）。
+  const sectionCloseRow = (
+    <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+      <button
+        type="button"
+        onClick={closeSection}
+        style={sectionCloseButtonStyle}
+      >
+        ✕ {uiText(locale, 'sectionCloseButton')}
+      </button>
+    </div>
+  );
+
+  // タイルの補助行の文言（件数・未読・保存状態＋開閉の向き）。
+  const tileMetaText = (tile: VisitorTile): string => {
+    const arrow = openSection === tile.id ? '▾' : '▸';
+    switch (tile.meta.type) {
+      case 'count':
+        return `${uiText(locale, 'itemsCount', { count: String(tile.meta.count) })} ${arrow}`;
+      case 'unread':
+        return tile.meta.count > 0
+          ? `${uiText(locale, 'itemsCount', { count: String(tile.meta.count) })} ›`
+          : '›';
+      case 'qrStored':
+        return `${uiText(locale, tile.meta.stored ? 'admissionQrStored' : 'admissionQrNotStored')} ${arrow}`;
+      case 'none':
+      default:
+        return tile.id === 'language' ? `${PILL_LABELS[locale]} ${arrow}` : arrow;
+    }
+  };
+
+  // 帯に出す名前。表示名（主催者設定）があればそれ、無ければ
+  // イベント名。帯が空になることはない。
+  const bandDisplayName = resolveBandDisplayName(
+    event.bandDisplayName,
+    event.name,
+  );
+
   return (
     <main
       style={{
@@ -786,6 +963,11 @@ export default function EventVisitorPage() {
         </svg>
       </div>
 
+      {/* 帯: 主行は来場者トップの表示名（主催者設定。未設定なら
+          イベント名）、副行は開催期間。EVENT には特設サイトが
+          無いため、帯は遷移先を持たない見出しのままにする
+          （ポータルへの入口は上のブランド行のまま）。言語の
+          切り替えはタイル列の「言語」タイルに移した。 */}
       <header
         style={{
           background: HERO_GRADIENT,
@@ -795,44 +977,128 @@ export default function EventVisitorPage() {
           boxShadow: '0 4px 14px rgba(109, 40, 217, 0.18)',
         }}
       >
-        <h1 style={{ fontSize: 23, fontWeight: 800, margin: 0, color: INK }}>{event.name}</h1>
+        <h1 style={{ fontSize: 23, fontWeight: 800, margin: 0, color: INK }}>{bandDisplayName}</h1>
         <p style={{ fontSize: 13, color: '#4b4560', margin: '6px 0 0' }}>
           {uiText(locale, 'period', { start: event.startDate, end: event.endDate })}
         </p>
-        <div
-          role="group"
-          aria-label={uiText(locale, 'language')}
-          style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 12 }}
-        >
-          {SUPPORTED_LOCALES.map((l) => {
-            const selected = l === locale;
-            return (
-              <button
-                key={l}
-                onClick={() => void handleLocaleChange(l)}
-                aria-pressed={selected}
-                style={{
-                  padding: '7px 16px',
-                  fontSize: 14,
-                  borderRadius: 999,
-                  border: selected ? 'none' : '1px solid rgba(76, 29, 149, 0.28)',
-                  backgroundColor: selected ? VIOLET : '#ffffff',
-                  color: selected ? '#ffffff' : '#2e2a3f',
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                  boxShadow: selected ? 'none' : '0 1px 2px rgba(23, 18, 43, 0.12)',
-                }}
-              >
-                {PILL_LABELS[l]}
-              </button>
-            );
-          })}
-        </div>
       </header>
 
-      {infoPdfs.length > 0 && (
-        <section style={{ marginTop: 20 }}>
-          <h2 style={{ fontSize: 16, fontWeight: 800 }}>{uiText(locale, 'infoTitle')}</h2>
+      {/* 上部の入口・セクションはすべて2列タイルで並べる（初詣の
+          タイル完成形を移植）。セクションタイルを押すと中身がタイル列の
+          下（会員向けは下の会員セクション内）に展開する。アコーディオン
+          式で同時に開けるのは1つだけ、開いたタイルは濃くなる。チャット
+          タイルはチャットオーバーレイを開く。タイルが1つだけのときは
+          1列にして幅いっぱいにする。 */}
+      {tiles.length > 0 && (
+        <section
+          style={{
+            ...topTileGridStyle,
+            ...(tiles.length === 1 ? { gridTemplateColumns: '1fr' } : {}),
+          }}
+        >
+          {tiles.map((tile) =>
+            tile.kind === 'action' ? (
+              <button
+                key={tile.id}
+                type="button"
+                onClick={() => setChatOpen(true)}
+                style={topTileStyle}
+              >
+                <span style={topTileIconStyle}>{tile.icon}</span>
+                <span>{uiText(locale, tile.labelKey)}</span>
+                <span style={sectionTileMetaStyle}>{tileMetaText(tile)}</span>
+                {tile.id === 'chat' && chatUnread > 0 && (
+                  <span
+                    style={{
+                      position: 'absolute',
+                      top: 8,
+                      right: 8,
+                      backgroundColor: '#dc2626',
+                      color: '#fff',
+                      fontSize: 12,
+                      fontWeight: 800,
+                      borderRadius: 999,
+                      padding: '2px 7px',
+                      boxShadow: '0 2px 6px rgba(220, 38, 38, 0.45)',
+                    }}
+                  >
+                    {chatUnread}
+                  </span>
+                )}
+              </button>
+            ) : (
+              <button
+                key={tile.id}
+                type="button"
+                onClick={() => toggleSection(tile.id)}
+                aria-expanded={openSection === tile.id}
+                style={openSection === tile.id ? topTileOpenStyle : topTileStyle}
+              >
+                <span style={topTileIconStyle}>{tile.icon}</span>
+                <span>{uiText(locale, tile.labelKey)}</span>
+                <span
+                  style={
+                    openSection === tile.id
+                      ? sectionTileOpenMetaStyle
+                      : sectionTileMetaStyle
+                  }
+                >
+                  {tileMetaText(tile)}
+                </span>
+              </button>
+            ),
+          )}
+        </section>
+      )}
+
+      {/* 言語タイルの展開先: 言語ピル（旧・帯の中身）。登録前でも
+          常時開けるため、新しい端末（未登録）でも言語を切り替えられる。 */}
+      {openSection === 'language' && (
+        <div ref={openContentRef} style={{ scrollMarginTop: 12, marginTop: 12 }}>
+          {sectionCloseRow}
+          <div
+            role="group"
+            aria-label={uiText(locale, 'language')}
+            style={{
+              display: 'flex',
+              gap: 8,
+              flexWrap: 'wrap',
+              justifyContent: 'center',
+              marginTop: 10,
+            }}
+          >
+            {SUPPORTED_LOCALES.map((l) => {
+              const selected = l === locale;
+              return (
+                <button
+                  key={l}
+                  onClick={() => void handleLocaleChange(l)}
+                  aria-pressed={selected}
+                  style={{
+                    padding: '7px 16px',
+                    fontSize: 14,
+                    borderRadius: 999,
+                    border: selected ? 'none' : '1px solid rgba(76, 29, 149, 0.28)',
+                    backgroundColor: selected ? VIOLET : '#ffffff',
+                    color: selected ? '#ffffff' : '#2e2a3f',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    boxShadow: selected ? 'none' : '0 1px 2px rgba(23, 18, 43, 0.12)',
+                  }}
+                >
+                  {PILL_LABELS[l]}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* 案内PDFタイルの展開先: 旧セクションのカード列をそのまま移した
+          （見出しはタイル側のラベルに一本化）。 */}
+      {openSection === 'pdf' && infoPdfs.length > 0 && (
+        <div ref={openContentRef} style={{ scrollMarginTop: 12, marginTop: 12 }}>
+          {sectionCloseRow}
           {infoPdfs.map((pdf) => (
             <a
               key={pdf.id}
@@ -853,12 +1119,13 @@ export default function EventVisitorPage() {
               📄 {pdf.title}
             </a>
           ))}
-        </section>
+        </div>
       )}
 
-      {event.links && event.links.length > 0 && (
-        <section style={{ marginTop: 20 }}>
-          <h2 style={{ fontSize: 16, fontWeight: 800 }}>{uiText(locale, 'linksTitle')}</h2>
+      {/* 主催者リンクタイルの展開先: 同じく旧セクションのカード列。 */}
+      {openSection === 'links' && event.links && event.links.length > 0 && (
+        <div ref={openContentRef} style={{ scrollMarginTop: 12, marginTop: 12 }}>
+          {sectionCloseRow}
           {event.links.map((link, index) => (
             <a
               key={`${link.url}-${index}`}
@@ -879,7 +1146,7 @@ export default function EventVisitorPage() {
               🔗 {link.title}
             </a>
           ))}
-        </section>
+        </div>
       )}
 
       {phase === 'unavailable' && (
@@ -920,8 +1187,10 @@ export default function EventVisitorPage() {
 
       {user && (phase === 'register' || phase === 'done') && (
         <section style={{ marginTop: 28 }}>
-          {event.admissionQrEnabled && (
-            <div style={{ ...cardStyle, padding: 14, marginBottom: 22 }}>
+          {openSection === 'qr' && event.admissionQrEnabled && (
+            <div ref={openContentRef} style={{ scrollMarginTop: 12 }}>
+              {sectionCloseRow}
+            <div style={{ ...cardStyle, padding: 14, marginTop: 12, marginBottom: 22 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24">
                   <path
@@ -1221,15 +1490,17 @@ export default function EventVisitorPage() {
                 </p>
               )}
             </div>
+            </div>
           )}
 
-          {myClaims.length > 0 && (
-            <>
+          {openSection === 'my-coupons' && myClaims.length > 0 && (
+            <div ref={openContentRef} style={{ scrollMarginTop: 12 }}>
+              {sectionCloseRow}
               <h2
                 style={{
                   fontSize: 17,
                   fontWeight: 800,
-                  margin: 0,
+                  margin: '12px 0 0',
                   display: 'flex',
                   alignItems: 'center',
                   gap: 8,
@@ -1398,11 +1669,13 @@ export default function EventVisitorPage() {
                   </article>
                 );
               })}
-            </>
+            </div>
           )}
 
-          {notices.length > 0 && (
-            <section style={{ marginTop: 24 }}>
+          {openSection === 'notices' && notices.length > 0 && (
+            <div ref={openContentRef} style={{ scrollMarginTop: 12 }}>
+              {sectionCloseRow}
+            <section style={{ marginTop: 12 }}>
               <h2
                 style={{
                   fontSize: 17,
@@ -1489,9 +1762,13 @@ export default function EventVisitorPage() {
                 );
               })}
             </section>
+            </div>
           )}
 
-          <div style={{ position: 'relative', marginTop: 22 }}>
+          {openSection === 'catalog' && (
+            <div ref={openContentRef} style={{ scrollMarginTop: 12 }}>
+              {sectionCloseRow}
+          <div style={{ position: 'relative', marginTop: 12 }}>
             <span
               aria-hidden="true"
               style={{
@@ -1676,6 +1953,8 @@ export default function EventVisitorPage() {
               </div>
             );
           })}
+            </div>
+          )}
         </section>
       )}
 
