@@ -60,6 +60,20 @@ service cloud.firestore {
     match /events/{eventId}/exhibitorAiLogs/{document=**} {
       allow read, write: if isAdmin();
     }
+
+    // 主催者のAI編集キー（events/{eventId}/aiEditKeys ほか）には
+    // キーのハッシュが入る。クライアントからの直接アクセスは
+    // 一切認めず、読み書きはサーバーAPI（Admin SDK）経由のみ。
+    // 下の catch-all と同じ admin 限定を明示しておく。
+    match /events/{eventId}/aiEditKeys/{document=**} {
+      allow read, write: if isAdmin();
+    }
+    match /events/{eventId}/aiEditRateLimits/{document=**} {
+      allow read, write: if isAdmin();
+    }
+    match /events/{eventId}/aiEditLogs/{document=**} {
+      allow read, write: if isAdmin();
+    }
     match /memberChatThreads/{document=**} {
       allow read, write: if isAdmin();
     }

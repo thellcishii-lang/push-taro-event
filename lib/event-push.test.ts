@@ -4,6 +4,7 @@ import { localeTopic } from './event';
 import {
   EventCampaign,
   buildNotices,
+  evaluateCampaignRemoval,
   isCampaignDue,
   isFifteenMinuteSlot,
   jstDateTimeString,
@@ -283,5 +284,15 @@ describe('localizedCampaignTexts', () => {
       expect(text.title).toBe('お知らせ');
       expect(text.body).toBe('本文です');
     }
+  });
+});
+
+describe('evaluateCampaignRemoval', () => {
+  it('予約中は取消、取消済み・失敗は削除、送信中・送信済みは不可', () => {
+    expect(evaluateCampaignRemoval('scheduled')).toBe('cancel');
+    expect(evaluateCampaignRemoval('cancelled')).toBe('delete');
+    expect(evaluateCampaignRemoval('failed')).toBe('delete');
+    expect(evaluateCampaignRemoval('sending')).toBe('blocked');
+    expect(evaluateCampaignRemoval('sent')).toBe('blocked');
   });
 });

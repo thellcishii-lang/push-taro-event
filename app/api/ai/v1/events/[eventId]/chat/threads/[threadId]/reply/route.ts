@@ -8,7 +8,7 @@
 //   回したスレッドは返信待ち一覧から外れ、主催者の画面に未読として
 //   残る。回した後に来場者が新しい発言をしたら、再び返信待ちに出る。
 import { NextResponse } from 'next/server';
-import { requireAiChatKey } from '@/lib/chat-ai-key';
+import { requireOrganizerAiKey } from '@/lib/event-auth';
 import {
   normalizeChatMessageText,
   notifyMemberOfChatReply,
@@ -26,7 +26,7 @@ export async function POST(
   { params }: { params: Promise<{ eventId: string; threadId: string }> },
 ) {
   const { eventId, threadId } = await params;
-  const guard = await requireAiChatKey(request, eventId);
+  const guard = await requireOrganizerAiKey(request, eventId);
   if ('error' in guard) return guard.error;
   const event = guard.event;
   const chat = event.chat;

@@ -2,7 +2,7 @@
 // AI自動返信: スレッドの発言一覧（主催者の AI 用・読み取り専用）。
 // 対象は 来場者↔主催者 のスレッドだけ。
 import { NextResponse } from 'next/server';
-import { requireAiChatKey } from '@/lib/chat-ai-key';
+import { requireOrganizerAiKey } from '@/lib/event-auth';
 import { CHAT_MESSAGE_LIST_LIMIT } from '@/lib/event-chat';
 import {
   getChatThread,
@@ -16,7 +16,7 @@ export async function GET(
   { params }: { params: Promise<{ eventId: string; threadId: string }> },
 ) {
   const { eventId, threadId } = await params;
-  const guard = await requireAiChatKey(request, eventId);
+  const guard = await requireOrganizerAiKey(request, eventId);
   if ('error' in guard) return guard.error;
   const thread = await getChatThread(eventId, threadId);
   if (!thread || thread.pairType !== 'member-organizer') {
