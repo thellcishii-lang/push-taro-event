@@ -39,6 +39,7 @@ import { AdminNav } from '../AdminNav';
 import { getDownloadURL, ref as storageRef, uploadBytes } from 'firebase/storage';
 import { useDropzone } from 'react-dropzone';
 import { VisitorQr } from '@/components/VisitorQr';
+import { ChatSettingsSection } from './ChatSettingsSection';
 
 interface InfoPdf {
   id: string;
@@ -459,6 +460,14 @@ export default function EventSettingsAdminPage() {
           </button>
           {linksMessage && <p style={adminFeedbackStyle}>{linksMessage}</p>}
         </div>
+      </section>
+
+      <section style={{ marginTop: 32 }}>
+        <h2 style={sectionTitleStyle}>{adminText(locale, 'chatSettingsTitle')}</h2>
+        <p style={{ fontSize: 12.5, color: '#64748b', marginTop: 5 }}>
+          {adminText(locale, 'chatSettingsNote')}
+        </p>
+        <ChatSettingsSection eventId={eventId} locale={locale} callApi={callApi} />
       </section>
     </AdminShell>
   );

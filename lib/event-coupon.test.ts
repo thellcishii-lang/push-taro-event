@@ -142,6 +142,9 @@ describe('visibleCatalogCoupons（課金停止中の出店者をカタログか�
     hasAccessCode: true,
     lang: 'ja',
     billingSuspended,
+    chatComment: '',
+    chatIconUrl: null,
+    chatActive: false,
   });
 
   it('停止中出店者のクーポンだけが消える', () => {

@@ -21,6 +21,11 @@ import {
   parseEventLinks,
   receivesCapsPropagation,
 } from './event';
+import {
+  emptyEventChatSettings,
+  normalizeEventChatSettings,
+  parseEventChatSettings,
+} from './event-chat-settings';
 
 const EVENTS_COLLECTION = 'events';
 
@@ -45,6 +50,8 @@ function toEventConfig(id: string, data: FirebaseFirestore.DocumentData): EventC
     // 主催者リンクは導入前のイベントには項目自体が無い
     links: parseEventLinks(data.links),
     couponCap: data.couponCap ?? MAX_COUPONS_PER_EVENT,
+    // チャット設定は導入前のイベントには項目自体が無い（全オフに倒す）
+    chat: parseEventChatSettings(data.chat),
     backupRetentionDays: data.backupRetentionDays ?? DEFAULT_BACKUP_RETENTION_DAYS,
     status: data.status,
     lastResetDate: data.lastResetDate ?? null,
@@ -79,6 +86,9 @@ export async function createEvent(input: CreateEventInput): Promise<EventConfig>
     admissionQrEnabled: input.admissionQrEnabled ?? false,
     links: normalizeEventLinks(input.links),
     couponCap: input.couponCap ?? MAX_COUPONS_PER_EVENT,
+    chat: input.chat
+      ? normalizeEventChatSettings(input.chat)
+      : emptyEventChatSettings(),
     backupRetentionDays:
       input.backupRetentionDays ?? DEFAULT_BACKUP_RETENTION_DAYS,
     status: input.status ?? 'draft',
@@ -238,6 +248,7 @@ export type UpdateEventInput = Partial<
     | 'admissionQrEnabled'
     | 'links'
     | 'couponCap'
+    | 'chat'
     | 'backupRetentionDays'
     | 'status'
     | 'lastResetDate'
@@ -261,6 +272,11 @@ export async function updateEvent(
   ) {
     throw new Error('入場用QR設定の形式が不正です');
   }
+  // チャット設定は検証してから正規化した形で保存する
+  const chat =
+    patch.chat !== undefined
+      ? normalizeEventChatSettings(patch.chat)
+      : undefined;
   // 主催者リンクは検証してから正規化した形で保存する
   const links =
     patch.links !== undefined ? normalizeEventLinks(patch.links) : undefined;
@@ -277,6 +293,7 @@ export async function updateEvent(
     .update({
       ...patch,
       ...(links !== undefined ? { links } : {}),
+      ...(chat !== undefined ? { chat } : {}),
       updatedAt: FieldValue.serverTimestamp(),
     });
 }

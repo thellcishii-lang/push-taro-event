@@ -29,7 +29,7 @@ describe('exhibitorSessionUid / parseExhibitorSessionUid', () => {
     expect(parseExhibitorSessionUid(null)).toBeNull();
     expect(parseExhibitorSessionUid(undefined)).toBeNull();
     expect(parseExhibitorSessionUid('')).toBeNull();
-    // 主催者・参拝者など通常の Auth uid
+    // 主催者・来場者など通常の Auth uid
     expect(parseExhibitorSessionUid('b83AwotzfcYOnbGOaSDmLS0XKAi2')).toBeNull();
     // 形が崩れているもの
     expect(parseExhibitorSessionUid('exhibitor:event-1')).toBeNull();
