@@ -5,6 +5,7 @@ import {
   EventCoupon,
   EventExhibitor,
   claimIdFor,
+  evaluateCouponDeletion,
   evaluateRedemption,
   filterCoupons,
   isCouponCapReached,
@@ -167,6 +168,23 @@ describe('visibleCatalogCoupons（課金停止中の出店者をカタログか�
   it('出店者一覧に無いクーポンは残す（安全側）', () => {
     const result = visibleCatalogCoupons([couponA], []);
     expect(result.map((c) => c.id)).toEqual(['coupon-a']);
+  });
+});
+
+describe('evaluateCouponDeletion', () => {
+  it('取得記録が無ければ削除できる', () => {
+    expect(evaluateCouponDeletion({ claimedCount: 0, redeemedCount: 0 })).toEqual({
+      deletable: true,
+    });
+  });
+
+  it('取得記録が残っていれば削除できない（履歴保護）', () => {
+    expect(evaluateCouponDeletion({ claimedCount: 1, redeemedCount: 0 })).toEqual({
+      deletable: false,
+    });
+    expect(evaluateCouponDeletion({ claimedCount: 3, redeemedCount: 2 })).toEqual({
+      deletable: false,
+    });
   });
 });
 

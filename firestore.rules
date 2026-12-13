@@ -46,6 +46,20 @@ service cloud.firestore {
     match /events/{eventId}/aiChatRateLimits/{document=**} {
       allow read, write: if isAdmin();
     }
+
+    // 出店者の自分専用AIキー（events/{eventId}/exhibitorAiKeys ほか）
+    // にはキーのハッシュが入る。クライアントからの直接アクセスは
+    // 一切認めず、読み書きはサーバーAPI（Admin SDK）経由のみ。
+    // 下の catch-all と同じ admin 限定を明示しておく。
+    match /events/{eventId}/exhibitorAiKeys/{document=**} {
+      allow read, write: if isAdmin();
+    }
+    match /events/{eventId}/exhibitorAiRateLimits/{document=**} {
+      allow read, write: if isAdmin();
+    }
+    match /events/{eventId}/exhibitorAiLogs/{document=**} {
+      allow read, write: if isAdmin();
+    }
     match /memberChatThreads/{document=**} {
       allow read, write: if isAdmin();
     }

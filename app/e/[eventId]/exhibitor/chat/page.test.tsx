@@ -11,9 +11,9 @@
 // iframe の入れ子を作らないことを守る。埋め込み表示ではハブ上部の
 // 「←」（消込画面への戻り）も出さない。外へ出るのは重ね表示側の
 // 右上「閉じる」だけ（トーク画面から一覧への戻るは残す）。
-// 2026-12-07 の追加仕様: チャット用の一言（chatComment）の編集欄は
-// ページ編集から切り離してこのハブの一覧画面に付けた。今の一言が
-// 編集欄に出て、保存が exhibitor-me の PATCH で送られることを守る。
+// E3（自分専用AI）で、チャット用の一言（chatComment）とアイコンの
+// 編集は消込画面のAI連携へ移した。このハブの一覧画面には読み取り
+// プレビューとAI連携への案内だけが出て、手動編集欄が無いことを守る。
 import { describe, it, vi, beforeEach, afterEach, expect } from 'vitest';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -278,54 +278,31 @@ describe('ハブ上部の戻る矢印と埋め込み表示', () => {
   });
 });
 
-describe('チャット用の一言の編集欄', () => {
-  function findCommentInput(container: HTMLElement) {
-    return container.querySelector<HTMLInputElement>('input[maxlength="60"]');
-  }
-
-  async function setInputValue(input: HTMLInputElement, value: string) {
-    const setter = Object.getOwnPropertyDescriptor(
-      window.HTMLInputElement.prototype,
-      'value',
-    )!.set!;
-    await act(async () => {
-      setter.call(input, value);
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-    });
-  }
-
-  it('今の一言がハブの一覧画面の編集欄に出る', async () => {
+describe('プロフィールのプレビュー（E3: 編集はAI連携へ）', () => {
+  it('今の一言がプレビューに出て、編集欄は無い', async () => {
     summaryChatComment = '本日も営業中です';
     const { container, root } = await renderPage();
-    expect(container.textContent).toContain('チャット用ひとこと');
-    const input = findCommentInput(container);
-    expect(input).not.toBeNull();
-    expect(input?.value).toBe('本日も営業中です');
+    expect(container.textContent).toContain('プレビュー');
+    expect(container.textContent).toContain('本日も営業中です');
+    // E3: ひとことの手動編集欄は置かない（編集はAI連携から）
+    expect(
+      container.querySelector<HTMLInputElement>('input[maxlength="60"]'),
+    ).toBeNull();
+    expect(container.textContent).toContain(
+      'ひとこととアイコンの編集は、消込画面のAI連携から行います。',
+    );
+    const link = [...container.querySelectorAll('a')].find(
+      (a) => a.textContent === 'AI連携を開く',
+    );
+    expect(link?.getAttribute('href')).toBe(`/e/${EVENT_ID}/redeem`);
     await act(async () => root.unmount());
   });
 
-  it('書き換えて保存すると exhibitor-me の PATCH で送られ、保存完了が出る', async () => {
+  it('一言が未設定なら未設定と出る', async () => {
     summaryChatComment = '';
     const { container, root } = await renderPage();
-    const input = findCommentInput(container);
-    expect(input).not.toBeNull();
-    await setInputValue(input!, '新鮮な魚が入りました');
-    const saveButton = [...container.querySelectorAll('button')].find(
-      (b) => b.textContent === '保存',
-    );
-    expect(saveButton).toBeDefined();
-    await act(async () => {
-      saveButton!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    });
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 0));
-    });
-    expect(exhibitorMePatches).toEqual([
-      { chatComment: '新鮮な魚が入りました' },
-    ]);
-    expect(container.textContent).toContain('ひとことを保存しました');
-    // 保存後は要約の新しい値がそのまま編集欄に出る
-    expect(findCommentInput(container)?.value).toBe('新鮮な魚が入りました');
+    expect(container.textContent).toContain('チャット用ひとこと: 未設定');
+    expect(exhibitorMePatches).toEqual([]);
     await act(async () => root.unmount());
   });
 });
