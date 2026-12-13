@@ -2,8 +2,9 @@
 
 // app/e/[eventId]/page.tsx
 // Push-taro EVENT の来場者登録画面（QRコードの着地先）。
-// 流れ: イベント情報の確認 → 電話番号のSMS認証 → 通知許可とFCMトークン取得 → 登録API。
-// 電話番号認証の作法は本家の登録画面（app/subscribe）に合わせている。
+// 流れ: イベント情報の確認 → 端末認証（匿名認証で自動サインイン）→
+// 通知許可とFCMトークン取得 → 登録API。電話番号は一切集めない
+// （タップ認証。初詣の来場者画面と同じ作法）。
 // 画面の固定文は4言語辞書（lib/ui-text.ts）で切り替える。初期表示は
 // イベントのデフォルト言語、本人が切り替えたらその選択が優先される。
 // クーポン表示: 取得済みを上部に固定し、全カタログは出店者ごとの
@@ -16,14 +17,10 @@
 // 結果・エラーの文は、操作した場所のすぐ近くに出す（ページ末尾には出さない）。
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams } from 'next/navigation';
-import {
-  ConfirmationResult,
-  RecaptchaVerifier,
-  User,
-  onAuthStateChanged,
-  signInWithPhoneNumber,
-} from 'firebase/auth';
+import { User, onAuthStateChanged } from 'firebase/auth';
 import { auth, requestFCMToken } from '@/lib/firebase-client';
+import { ensureVisitorUser } from '@/lib/visitor-session';
+import { VisitorAuthenticatorLink } from '@/components/VisitorAuthenticatorLink';
 import {
   SUPPORTED_LOCALES,
   resolveLocale,
@@ -61,8 +58,6 @@ type Phase =
   | 'loading'
   | 'not-found'
   | 'unavailable'
-  | 'phone'
-  | 'code'
   | 'register'
   | 'done';
 
@@ -98,16 +93,6 @@ interface EventNotice {
     type: 'pdf' | 'image';
     storagePath: string;
   } | null;
-}
-
-function normalizePhoneNumber(value: string): string {
-  const compact = value
-    .replace(/[０-９]/g, (digit) => String.fromCharCode(digit.charCodeAt(0) - 0xfee0))
-    .replace(/[\s().-]/g, '');
-  if (compact.startsWith('00')) return `+${compact.slice(2)}`;
-  if (compact.startsWith('0')) return `+81${compact.slice(1)}`;
-  if (compact.startsWith('81')) return `+${compact}`;
-  return compact;
 }
 
 const VIOLET = '#6D28D9';
@@ -208,14 +193,10 @@ export default function EventVisitorPage() {
   const [event, setEvent] = useState<PublicEvent | null>(null);
   const [phase, setPhase] = useState<Phase>('loading');
   const [user, setUser] = useState<User | null>(null);
-  // 共通ポータル連携用の本人キー（memberId = 電話番号の SHA-256 ハッシュ）。
-  // サーバー側の memberIdForPhone と同じ式を端末内で計算する（電話番号
-  // そのものはリンクに載せない）。
-  const [portalIdentityKey, setPortalIdentityKey] = useState<string | null>(null);
+  // 共通ポータル連携用の本人キー（memberId）。登録状態の確認や登録の
+  // 応答で返ってきたら保持する（分からない間はキー無しで開く）。
+  const [memberId, setMemberId] = useState<string | null>(null);
   const [locale, setLocale] = useState<Locale>('ja');
-  const [phoneNumber, setPhoneNumber] = useState('');
-  const [verificationCode, setVerificationCode] = useState('');
-  const [confirmationResult, setConfirmationResult] = useState<ConfirmationResult | null>(null);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [couponQuery, setCouponQuery] = useState('');
@@ -273,7 +254,7 @@ export default function EventVisitorPage() {
           // 保存が読めなくてもデフォルト言語で続行する
         }
         setLocale(resolveLocale(stored, ev.defaultLocale));
-        setPhase(ev.status === 'live' ? 'phone' : 'unavailable');
+        setPhase(ev.status === 'live' ? 'register' : 'unavailable');
         // 案内PDFは登録前でも見られる（会場案内など）
         try {
           const pdfRes = await fetch(`/api/events/${eventId}/info-pdfs/public`);
@@ -295,41 +276,21 @@ export default function EventVisitorPage() {
     () =>
       onAuthStateChanged(auth, (u) => {
         setUser(u);
-        if (u) setPhase((p) => (p === 'phone' || p === 'code' ? 'register' : p));
       }),
     [],
   );
 
-  // 電話番号認証のユーザーから本人キー（電話番号のハッシュ）を導く。
-  // 共通ポータルへの連携リンクに使うもので、取れなければキー無しで開く。
+  // 端末認証: 匿名認証でサインインし、端末の識別子（uid）を得る。
+  // uid は端末側に保持されるため、同じ端末では同じ来場者として扱われる。
+  // 実際のサインインは共通ヘルパー経由にする（保存済みセッションの復元を
+  // 待ち、出店者・主催者のセッションがあれば絶対に上書きしない）。
   useEffect(() => {
-    let cancelled = false;
-    const phone = user?.phoneNumber;
-    if (!phone) {
-      setPortalIdentityKey(null);
-      return;
-    }
-    (async () => {
-      try {
-        const digest = await crypto.subtle.digest(
-          'SHA-256',
-          new TextEncoder().encode(phone.trim()),
-        );
-        const hex = Array.from(new Uint8Array(digest))
-          .map((b) => b.toString(16).padStart(2, '0'))
-          .join('');
-        if (!cancelled) setPortalIdentityKey(hex);
-      } catch {
-        // ハッシュが取れなくても画面は止めない（キー無しのリンクになる）
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [user]);
+    if (!event || user) return;
+    void ensureVisitorUser(auth);
+  }, [event, user]);
 
   // 登録済みの端末で開き直したときは、登録フローを出し直さない。
-  // 電話認証のセッションが端末に残っていればサーバーに登録状態を確認し、
+  // 端末認証のセッションが端末に残っていればサーバーに登録状態を確認し、
   // 現在のリセット範囲で登録済みならそのまま利用画面（done）へ進める。
   // あわせて、通知許可が既にある場合だけトークンを裏で付け直す
   // （トークンが変わっていてもプッシュが届き続けるようにするため。
@@ -347,12 +308,13 @@ export default function EventVisitorPage() {
         const res = await fetch(`/api/events/${eventId}/registration-status`, {
           headers: { Authorization: `Bearer ${idToken}` },
         });
-        if (!res.ok || cancelled) return;
         const data = await res.json().catch(() => ({}));
-        if (cancelled || !data.registered) return;
-        setPhase((p) =>
-          p === 'phone' || p === 'code' || p === 'register' ? 'done' : p,
-        );
+        if (!cancelled && typeof data.memberId === 'string' && data.memberId) {
+          setMemberId(data.memberId);
+        }
+        if (!res.ok || cancelled) return;
+        if (!data.registered) return;
+        setPhase((p) => (p === 'register' ? 'done' : p));
         if (
           typeof Notification !== 'undefined' &&
           Notification.permission === 'granted'
@@ -404,48 +366,6 @@ export default function EventVisitorPage() {
     }
   };
 
-  const handleSendCode = async () => {
-    const normalized = normalizePhoneNumber(phoneNumber);
-    if (!/^\+[1-9]\d{7,14}$/.test(normalized)) {
-      setMessage(uiText(locale, 'phoneFormatError'));
-      return;
-    }
-    setBusy(true);
-    setMessage('');
-    try {
-      const previousVerifier = (window as unknown as Record<string, unknown>)
-        .__phoneRecaptchaVerifier as RecaptchaVerifier | undefined;
-      previousVerifier?.clear();
-      const verifier = new RecaptchaVerifier(auth, 'recaptcha-container', { size: 'normal' });
-      (window as unknown as Record<string, unknown>).__phoneRecaptchaVerifier = verifier;
-      const result = await signInWithPhoneNumber(auth, normalized, verifier);
-      setConfirmationResult(result);
-      setPhase('code');
-      setMessage(uiText(locale, 'codeSent'));
-    } catch (error) {
-      const code = (error as { code?: string }).code ?? 'unknown';
-      setMessage(uiText(locale, 'sendCodeFailed', { code }));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleConfirmCode = async () => {
-    if (!confirmationResult || !verificationCode.trim()) return;
-    setBusy(true);
-    setMessage('');
-    try {
-      await confirmationResult.confirm(verificationCode.trim());
-      setConfirmationResult(null);
-      setPhase('register');
-    } catch (error) {
-      const code = (error as { code?: string }).code ?? 'unknown';
-      setMessage(uiText(locale, 'codeWrong', { code }));
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const handleRegister = async () => {
     if (!user || !event) return;
     setBusy(true);
@@ -485,6 +405,9 @@ export default function EventVisitorPage() {
       if (!res.ok) {
         setMessage(data.error ?? uiText(locale, 'registerFailed'));
         return;
+      }
+      if (typeof data.memberId === 'string' && data.memberId) {
+        setMemberId(data.memberId);
       }
       setPhase('done');
     } catch {
@@ -761,11 +684,11 @@ export default function EventVisitorPage() {
   );
 
   // 連携ボタンの行き先は共通ポータル（push-taro.com）。セッション発行の
-  // 入口へ、製品 ID と本人キー（電話番号のハッシュ）を連携パラメータで
-  // 渡す。本人キーが取れていない間はキー無しで開く（向こうで共通会員が
+  // 入口へ、製品 ID と本人キー（memberId）を連携パラメータで渡す。
+  // 本人キーが取れていない間はキー無しで開く（向こうで共通会員が
   // 発行され、この端末の参加先は登録 API 側の同期でも紐付く）。
-  const portalHref = portalIdentityKey
-    ? `https://push-taro.com/api/portal/session?link_product=event&link_key=${portalIdentityKey}`
+  const portalHref = memberId
+    ? `https://push-taro.com/api/portal/session?link_product=event&link_key=${memberId}`
     : 'https://push-taro.com/api/portal/session?link_product=event';
 
   return (
@@ -938,45 +861,20 @@ export default function EventVisitorPage() {
         </p>
       )}
 
-      {phase === 'phone' && (
+      {phase === 'register' && (
         <section style={{ ...cardStyle, marginTop: 20, padding: 16 }}>
           <p style={{ fontSize: 14, margin: 0 }}>{uiText(locale, 'registerIntro')}</p>
-          <label style={{ display: 'block', fontSize: 13, fontWeight: 600, marginTop: 16 }}>
-            {uiText(locale, 'phoneLabel')}
-            <input
-              style={inputStyle}
-              type="tel"
-              value={phoneNumber}
-              onChange={(e) => setPhoneNumber(e.target.value)}
-              placeholder="09012345678"
-            />
-          </label>
-          <div id="recaptcha-container" style={{ marginTop: 12 }} />
-          <button style={buttonStyle} onClick={handleSendCode} disabled={busy}>
-            {uiText(locale, 'sendCode')}
-          </button>
-          {message && <p style={feedbackStyle}>{message}</p>}
         </section>
       )}
 
-      {phase === 'code' && (
-        <section style={{ ...cardStyle, marginTop: 20, padding: 16 }}>
-          <label style={{ display: 'block', fontSize: 13, fontWeight: 600 }}>
-            {uiText(locale, 'codeLabel')}
-            <input
-              style={inputStyle}
-              type="text"
-              inputMode="numeric"
-              value={verificationCode}
-              onChange={(e) => setVerificationCode(e.target.value)}
-              placeholder={uiText(locale, 'codePlaceholder')}
-            />
-          </label>
-          <button style={buttonStyle} onClick={handleConfirmCode} disabled={busy}>
-            {uiText(locale, 'confirmCode')}
-          </button>
-          {message && <p style={feedbackStyle}>{message}</p>}
-        </section>
+      {/* 機種変更にそなえる Authenticator 連携の入口。登録前でも出すため、
+          新しい端末（未登録）でも引き継ぎの入口に届く。連携は任意で、
+          登録フローには干渉しない。 */}
+      {(phase === 'register' || phase === 'done') && (
+        <VisitorAuthenticatorLink
+          locale={locale}
+          mode={phase === 'done' ? 'registered' : 'unregistered'}
+        />
       )}
 
       {phase === 'done' && (

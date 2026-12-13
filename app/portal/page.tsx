@@ -7,13 +7,10 @@
 // タイルには未読のお知らせ（赤）と使えるクーポン（青）のバッジが付き、
 // 参加先ごとに通知のオン・オフも選べる（オフ＝配信自体が止まる）。
 import { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  onAuthStateChanged,
-  signInAnonymously,
-  type User,
-} from 'firebase/auth';
+import { onAuthStateChanged, type User } from 'firebase/auth';
 import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
 import { auth, storage } from '@/lib/firebase-client';
+import { ensureVisitorUser } from '@/lib/visitor-session';
 import { SUPPORTED_LOCALES, type Locale } from '@/lib/i18n';
 import { uiText } from '@/lib/ui-text';
 
@@ -100,13 +97,12 @@ export default function PortalPage() {
       // 言語の復元に失敗しても既定（日本語）で続ける
     }
     const unsub = onAuthStateChanged(auth, (u) => {
-      if (u) {
-        setUser(u);
-      } else {
-        signInAnonymously(auth).catch(() => {
-          setLoadError(true);
-        });
-      }
+      if (u) setUser(u);
+    });
+    // 端末認証のセッションを用意する（保存済みセッションの復元を待ち、
+    // 出店者・主催者のセッションがあれば絶対に上書きしない）。
+    void ensureVisitorUser(auth).then((u) => {
+      if (!u) setLoadError(true);
     });
     return unsub;
   }, []);

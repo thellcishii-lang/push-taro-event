@@ -15,13 +15,13 @@ describe('resetTargets', () => {
     ]);
   });
 
-  it('方式B（keep-phones）の日次リセットは購読だけを消し、電話番号と記録は保持する', () => {
+  it('方式B（keep-phones）の日次リセットは購読だけを消し、端末情報と記録は保持する', () => {
     expect(resetTargets('keep-phones', 'daily')).toEqual([
       EVENT_SUBCOLLECTIONS.subscribers,
     ]);
   });
 
-  it('終了処理は方式によらず全サブコレクションを消す（電話番号消去）', () => {
+  it('終了処理は方式によらず全サブコレクションを消す（来場者データ消去）', () => {
     const all = [
       EVENT_SUBCOLLECTIONS.subscribers,
       EVENT_SUBCOLLECTIONS.members,
