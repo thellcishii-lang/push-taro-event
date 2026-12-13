@@ -15,6 +15,14 @@ service cloud.firestore {
       allow read, write: if isAdmin();
     }
 
+    // Stripe Connect の接続アカウント対応表（stripeConnectAccounts/{acctId}）
+    // は Webhook から契約を引くためのサーバー専用データ。クライアント
+    // からの直接アクセスは一切認めず、読み書きはサーバーAPI
+    // （Admin SDK）経由のみ。下の catch-all と同じ admin 限定を明示する。
+    match /stripeConnectAccounts/{document=**} {
+      allow read, write: if isAdmin();
+    }
+
     // Authenticator 連携のドキュメント（authenticator_links/{recoveryId}）
     // には TOTP のシード（seedBase32）が入る。クライアントからの直接
     // アクセスは一切認めず、読み書きはサーバーAPI（Admin SDK）経由のみ。
