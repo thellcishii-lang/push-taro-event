@@ -3,6 +3,7 @@
 //返すのは表示に必要な最小項目だけ（所有者uidなどは出さない）。
 import { NextResponse } from 'next/server';
 import { getEvent } from '@/lib/event-store';
+import { eventChatVisible } from '@/lib/event-chat-settings';
 
 export const dynamic = 'force-dynamic';
 
@@ -27,6 +28,8 @@ export async function GET(
       admissionQrEnabled: event.admissionQrEnabled,
       // 主催者リンク（最大3件、タイトル付きで来場者画面に表示する）
       links: event.links,
+      // チャットボタンを来場者画面に出すかどうか（マスター・表示・機能の合成）
+      chatVisible: eventChatVisible(event.chat),
     },
   });
 }

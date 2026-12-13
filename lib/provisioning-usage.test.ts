@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { EventConfig } from './event';
+import { emptyEventChatSettings } from './event-chat-settings';
 import {
   isUsageTargetEvent,
   readTempCapFields,
@@ -20,6 +21,7 @@ function eventWith(status: EventConfig['status']): EventConfig {
     admissionQrEnabled: false,
     links: [],
     couponCap: 100,
+    chat: emptyEventChatSettings(),
     backupRetentionDays: 30,
     status,
     lastResetDate: null,

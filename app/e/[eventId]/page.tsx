@@ -29,6 +29,8 @@ import {
 import { uiText } from '@/lib/ui-text';
 import { buildCouponGroups } from '@/lib/coupon-groups';
 import { QRCodeSVG } from 'qrcode.react';
+import { ChatOverlay } from '@/components/ChatOverlay';
+import { syncAppBadge } from '@/lib/app-badge';
 import { Html5Qrcode } from 'html5-qrcode';
 
 interface PublicEventLink {
@@ -47,6 +49,8 @@ interface PublicEvent {
   admissionQrEnabled: boolean;
   /** 主催者リンク（最大3件）。未登録なら空で、画面に何も出さない */
   links?: PublicEventLink[];
+  /** チャットボタンを出すかどうか（マスター・表示・機能の合成） */
+  chatVisible?: boolean;
 }
 
 interface AdmissionQrState {
@@ -218,6 +222,9 @@ export default function EventVisitorPage() {
   const qrScannerRef = useRef<Html5Qrcode | null>(null);
   // カタログで展開中の出店者グループ（検索中は全グループ展開扱い）
   const [openGroups, setOpenGroups] = useState<ReadonlySet<string>>(new Set());
+  // チャット（登録済み＋チャット表示オンのときだけ入口を出す）
+  const [chatOpen, setChatOpen] = useState(false);
+  const [chatUnread, setChatUnread] = useState(0);
 
   // iPhone で「ホーム画面に追加」したときに Web アプリとして開かれるよう、
   // このイベント専用の manifest（start_url = このページ）を差し込む。
@@ -618,6 +625,28 @@ export default function EventVisitorPage() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, phase, eventId, locale]);
+
+  // チャットの未読数（登録済みのときだけ。閉じた直後も読み直す）
+  const loadChatUnread = useCallback(async () => {
+    if (!user || phase !== 'done' || !event?.chatVisible) return;
+    try {
+      const idToken = await user.getIdToken();
+      const res = await fetch(`/api/events/${eventId}/chat`, {
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+      if (!res.ok) return;
+      const data = await res.json().catch(() => ({}));
+      const unread = Number(data.totalUnread ?? 0);
+      setChatUnread(Number.isFinite(unread) ? unread : 0);
+      syncAppBadge(Number.isFinite(unread) ? unread : 0);
+    } catch {
+      // 未読の取得失敗は静かに（画面は止めない）
+    }
+  }, [user, phase, event?.chatVisible, eventId]);
+
+  useEffect(() => {
+    void loadChatUnread();
+  }, [loadChatUnread]);
 
   const handleClaim = async (couponId: string) => {
     if (!user) return;
@@ -1739,6 +1768,61 @@ export default function EventVisitorPage() {
             </div>
           </div>
         </div>
+      )}
+      {phase === 'done' && event?.chatVisible && (
+        <button
+          type="button"
+          onClick={() => setChatOpen(true)}
+          aria-label={uiText(locale, 'chatTitle')}
+          style={{
+            position: 'fixed',
+            right: 16,
+            bottom: 88,
+            zIndex: 40,
+            width: 58,
+            height: 58,
+            borderRadius: '50%',
+            border: 'none',
+            backgroundColor: VIOLET,
+            color: '#ffffff',
+            fontSize: 24,
+            cursor: 'pointer',
+            boxShadow: '0 8px 22px rgba(109, 40, 217, 0.45)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          💬
+          {chatUnread > 0 && (
+            <span
+              style={{
+                position: 'absolute',
+                top: -4,
+                right: -4,
+                backgroundColor: '#dc2626',
+                color: '#fff',
+                fontSize: 12,
+                fontWeight: 800,
+                borderRadius: 999,
+                padding: '2px 7px',
+                boxShadow: '0 2px 6px rgba(220, 38, 38, 0.45)',
+              }}
+            >
+              {chatUnread}
+            </span>
+          )}
+        </button>
+      )}
+      {chatOpen && (
+        <ChatOverlay
+          locale={locale}
+          url={`/e/${eventId}/chat`}
+          onClose={() => {
+            setChatOpen(false);
+            void loadChatUnread();
+          }}
+        />
       )}
     </main>
   );
