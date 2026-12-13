@@ -1,6 +1,7 @@
 // app/api/events/[eventId]/registration-status/route.test.ts
-// 登録状態の確認 API: 電話認証トークンから本人を特定し、
-// 現在のリセット範囲で登録済みかどうかだけを返すことを検証する。
+// 登録状態の確認 API: 端末認証トークンから本人を特定し、
+// 現在のリセット範囲で登録済みかどうかと本人キー（memberId）を
+// 返すことを検証する。
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
@@ -21,13 +22,13 @@ vi.mock('@/lib/event-register', async (importOriginal) => {
 });
 
 const { GET } = await import('./route');
-const { memberIdForPhone } = await import('@/lib/event-register');
+const { memberIdForDevice } = await import('@/lib/event-coupon');
 
-const PHONE = '+819012345678';
+const DEVICE_UID = 'device-uid-1';
 
 function request(withAuth = true) {
   return new Request('http://localhost/api/events/event-1/registration-status', {
-    headers: withAuth ? { Authorization: 'Bearer id-token' } : {},
+    headers: withAuth ? { Authorization: 'Bearer test-token' } : {},
   });
 }
 
@@ -37,18 +38,21 @@ function params() {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.verifyIdToken.mockResolvedValue({ phone_number: PHONE });
+  mocks.verifyIdToken.mockResolvedValue({ uid: DEVICE_UID });
   mocks.getVisitorRegistrationStatus.mockResolvedValue({ ok: true, registered: true });
 });
 
 describe('GET /api/events/[eventId]/registration-status', () => {
-  it('登録済みなら registered=true を返し、電話番号から導いた memberId で引く', async () => {
+  it('登録済みなら registered=true と memberId を返し、端末 uid から導いた memberId で引く', async () => {
     const res = await GET(request(), params());
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ registered: true });
+    expect(await res.json()).toEqual({
+      registered: true,
+      memberId: memberIdForDevice(DEVICE_UID),
+    });
     expect(mocks.getVisitorRegistrationStatus).toHaveBeenCalledWith(
       'event-1',
-      memberIdForPhone(PHONE),
+      memberIdForDevice(DEVICE_UID),
     );
   });
 
@@ -56,7 +60,10 @@ describe('GET /api/events/[eventId]/registration-status', () => {
     mocks.getVisitorRegistrationStatus.mockResolvedValue({ ok: true, registered: false });
     const res = await GET(request(), params());
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ registered: false });
+    expect(await res.json()).toEqual({
+      registered: false,
+      memberId: memberIdForDevice(DEVICE_UID),
+    });
   });
 
   it('イベントが無ければ 404', async () => {
@@ -75,8 +82,15 @@ describe('GET /api/events/[eventId]/registration-status', () => {
     expect(mocks.getVisitorRegistrationStatus).not.toHaveBeenCalled();
   });
 
-  it('電話番号を含まないトークンは 401', async () => {
-    mocks.verifyIdToken.mockResolvedValue({ uid: 'anonymous-user' });
+  it('uid を含まないトークンは 401', async () => {
+    mocks.verifyIdToken.mockResolvedValue({});
+    const res = await GET(request(), params());
+    expect(res.status).toBe(401);
+    expect(mocks.getVisitorRegistrationStatus).not.toHaveBeenCalled();
+  });
+
+  it('電話番号だけの旧トークン（uid なし）も 401', async () => {
+    mocks.verifyIdToken.mockResolvedValue({ phone_number: '+819012345678' });
     const res = await GET(request(), params());
     expect(res.status).toBe(401);
     expect(mocks.getVisitorRegistrationStatus).not.toHaveBeenCalled();

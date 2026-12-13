@@ -3,7 +3,7 @@
 // アイコン1つに集約する仕組み。本家（Push-taro本体）のポータルと同じ形を
 // アプリ側でも持つための、プロフィールと参加先の管理。
 //
-// - 本人キーは電話番号認証の memberId（電話番号のハッシュ）。同じアプリ
+// - 本人キーは端末認証の memberId（端末 uid のハッシュ）。同じアプリ
 //   内ではどのイベントでも同じ memberId になるため、これが集約キーに
 //   なる。ポータル自体は新しい個人情報を集めない（名前は本人が自分で
 //   決める表示名）。
@@ -12,7 +12,7 @@
 // - 主催者側の設定作業は無い。追加料金も無い（全製品の標準装備）。
 import { FieldValue } from 'firebase-admin/firestore';
 import { authAdmin, db } from './firebase-admin';
-import { memberIdForPhone } from './event-coupon';
+import { memberIdForDevice } from './event-coupon';
 
 export const PORTAL_PROFILES_COLLECTION = 'portalProfiles';
 export const PORTAL_MEMBERS_COLLECTION = 'portalMembers';
@@ -207,7 +207,7 @@ export async function listPortalEventIds(
 
 /**
  * ポータル系 API の本人確認。端末認証（匿名認証）の ID トークンから
- * memberId を導く。SMS 認証の契約では導けないため null（=認証エラー）。
+ * memberId を導く。uid が無いトークンは null（=認証エラー）。
  */
 export async function resolvePortalMember(
   request: Request,
@@ -216,14 +216,10 @@ export async function resolvePortalMember(
   if (!authHeader?.startsWith('Bearer ')) return null;
   try {
     const decoded = await authAdmin.verifyIdToken(authHeader.slice(7));
-    const memberId =
-      typeof decoded.phone_number === 'string' && decoded.phone_number
-        ? memberIdForPhone(decoded.phone_number)
-        : null;
-    if (!memberId || typeof decoded.uid !== 'string' || !decoded.uid) {
+    if (typeof decoded.uid !== 'string' || !decoded.uid) {
       return null;
     }
-    return { memberId, uid: decoded.uid };
+    return { memberId: memberIdForDevice(decoded.uid), uid: decoded.uid };
   } catch {
     return null;
   }

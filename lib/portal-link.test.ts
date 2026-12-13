@@ -10,9 +10,9 @@ import {
   postPortalLink,
 } from './portal-link';
 
-// 本人キー（memberId）は電話番号の SHA-256 ハッシュ。生の電話番号ではない。
-const PHONE = '+819012345678';
-const MEMBER_ID = createHash('sha256').update(PHONE).digest('hex');
+// 本人キー（memberId）は端末 uid の SHA-256 ハッシュ。生の uid ではない。
+const DEVICE_UID = 'device-uid-1';
+const MEMBER_ID = createHash('sha256').update(`device:${DEVICE_UID}`).digest('hex');
 
 describe('portalLinkSecret / isPortalLinkConfigured', () => {
   it('returns the trimmed secret when set', () => {
@@ -51,7 +51,7 @@ describe('buildPortalUpsertBody', () => {
     });
   });
 
-  it('never contains the raw phone number anywhere in the payload', () => {
+  it('never contains the raw device uid anywhere in the payload', () => {
     const body = buildPortalUpsertBody(MEMBER_ID, {
       eventId: 'ev-1',
       eventName: '見本市',
@@ -59,14 +59,13 @@ describe('buildPortalUpsertBody', () => {
       counts: { unreadCount: 0, couponCount: 0 },
     });
     const serialized = JSON.stringify(body);
-    expect(serialized).not.toContain(PHONE);
-    expect(serialized).not.toContain('819012345678');
+    expect(serialized).not.toContain(DEVICE_UID);
     expect(serialized).toContain(MEMBER_ID);
   });
 });
 
 describe('buildPortalRemoveBody', () => {
-  it('builds the honke contract shape and carries no phone number', () => {
+  it('builds the honke contract shape and carries no raw device uid', () => {
     const body = buildPortalRemoveBody(MEMBER_ID, 'ev-1');
     expect(body).toEqual({
       action: 'remove',
@@ -74,7 +73,7 @@ describe('buildPortalRemoveBody', () => {
       identityKey: MEMBER_ID,
       destinationId: 'ev-1',
     });
-    expect(JSON.stringify(body)).not.toContain(PHONE);
+    expect(JSON.stringify(body)).not.toContain(DEVICE_UID);
   });
 });
 
@@ -136,7 +135,7 @@ describe('postPortalLink', () => {
     expect(init.headers['x-portal-secret']).toBe('shared-secret');
     const parsed = JSON.parse(init.body) as Record<string, unknown>;
     expect(parsed).toEqual(body);
-    expect(init.body).not.toContain(PHONE);
+    expect(init.body).not.toContain(DEVICE_UID);
   });
 
   it('returns false (without throwing) on HTTP errors and network failures', async () => {

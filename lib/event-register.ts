@@ -1,14 +1,17 @@
 // lib/event-register.ts
 // Push-taro EVENT の来場者登録（events/{eventId} 配下への配置）。
 //
-// - 本人確認は Firebase Phone Auth（SMS認証）。電話番号がその人の識別キーになる
-//   （再登録によるクーポンの二重取得を防ぐため）。
-// - members/{memberId}: 電話番号を含む本人確認レコード。memberId は電話番号の
-//   SHA-256 ハッシュで、電話番号そのものをドキュメントIDにしない。
-//   方式B（keep-phones）では日次リセットでも残り、イベント終了時に消去される。
-// - subscribers/{memberId}: プッシュ購読（FCMトークン）。1電話番号につき1購読とし、
-//   再登録はトークンの更新として扱う。日次リセットで両方式とも消去される。
-import { createHash } from 'node:crypto';
+// - 本人確認は端末認証のみ（SMS電話認証は無い）。匿名認証の uid
+//   （端末に保持される識別子）がその人の識別キーになり、電話番号は
+//   一切集めない。登録は「タップで登録」。クーポンの二重取得は
+//   memberId（端末キー）単位の取得記録で防ぐ。
+// - members/{memberId}: 本人確認レコード。memberId は端末 uid の
+//   SHA-256 ハッシュ（'device:' 接頭辞付き）で、uid そのものを
+//   ドキュメントIDにしない。方式B（keep-phones）では日次リセットでも
+//   残り、イベント終了時に消去される。
+// - subscribers/{memberId}: プッシュ購読（FCMトークン）。1端末につき
+//   1購読とし、再登録はトークンの更新として扱う。日次リセットで
+//   両方式とも消去される。
 import { FieldValue } from 'firebase-admin/firestore';
 import { db, messaging } from './firebase-admin';
 import { isPortalEventMuted, recordPortalMembership } from './portal';
@@ -22,10 +25,7 @@ import {
 } from './event';
 import { isLocale, normalizeLocale, type Locale } from './i18n';
 import { getEvent } from './event-store';
-
-export function memberIdForPhone(phoneE164: string): string {
-  return createHash('sha256').update(phoneE164.trim()).digest('hex');
-}
+import { memberIdForDevice } from './event-coupon';
 
 export type RegistrationRejection =
   | 'not-live'
@@ -76,9 +76,13 @@ function eventRef(eventId: string) {
   return db.collection('events').doc(eventId);
 }
 
+/**
+ * 端末認証の来場者登録。本人キーは匿名認証の uid（端末に保持される
+ * 識別子）で、members レコードに電話番号は持たない。
+ */
 export async function registerEventVisitor(
   eventId: string,
-  input: { phoneE164: string; fcmToken: string; lang?: string; now?: Date },
+  input: { deviceUid: string; fcmToken: string; lang?: string; now?: Date },
 ): Promise<RegisterVisitorResult> {
   const event = await getEvent(eventId);
   if (!event) {
@@ -87,7 +91,7 @@ export async function registerEventVisitor(
 
   const now = input.now ?? new Date();
   const today = jstDateString(now);
-  const memberId = memberIdForPhone(input.phoneE164);
+  const memberId = memberIdForDevice(input.deviceUid);
   const subscribersRef = eventRef(eventId).collection(EVENT_SUBCOLLECTIONS.subscribers);
   const membersRef = eventRef(eventId).collection(EVENT_SUBCOLLECTIONS.members);
   const subscriberRef = subscribersRef.doc(memberId);
@@ -114,7 +118,8 @@ export async function registerEventVisitor(
   const batch = db.batch();
   if (!memberSnap.exists) {
     batch.set(memberRef, {
-      phone: input.phoneE164,
+      authMethod: 'device',
+      deviceUid: input.deviceUid,
       createdAt: FieldValue.serverTimestamp(),
       lastRegisteredAt: FieldValue.serverTimestamp(),
     });
