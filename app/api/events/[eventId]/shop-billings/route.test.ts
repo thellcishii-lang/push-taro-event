@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   findEnabledBillingOrganizer: vi.fn(),
   listShopBillings: vi.fn(),
   listBillingPayments: vi.fn(),
+  reconcileShopBillings: vi.fn(),
 }));
 
 vi.mock('@/lib/event-auth', () => ({
@@ -33,6 +34,10 @@ vi.mock('@/lib/event-billing', async (importOriginal) => {
     listBillingPayments: mocks.listBillingPayments,
   };
 });
+
+vi.mock('@/lib/stripe-reconcile', () => ({
+  reconcileShopBillings: mocks.reconcileShopBillings,
+}));
 
 const { GET } = await import('./route');
 
@@ -99,6 +104,7 @@ beforeEach(() => {
       occurredAt: NOW_ISO,
     },
   ]);
+  mocks.reconcileShopBillings.mockResolvedValue({ checked: 0, flipped: 0 });
 });
 
 describe('GET /api/events/[eventId]/shop-billings', () => {
@@ -139,5 +145,57 @@ describe('GET /api/events/[eventId]/shop-billings', () => {
     expect(body.summary.currentMonthTotal).toBe(8000);
     expect(body.payments).toHaveLength(1);
     expect(body.payments[0]).toMatchObject({ amount: 8000 });
+  });
+
+  it('応答前に突き合わせを行い、状態が進んだら課金を読み直す', async () => {
+    mocks.reconcileShopBillings.mockResolvedValue({ checked: 1, flipped: 1 });
+    mocks.listShopBillings
+      .mockResolvedValueOnce([
+        {
+          exhibitorId: 'shop-1',
+          billingType: 'one-time',
+          stripeCustomerId: 'cus_1',
+          stripeSubscriptionId: null,
+          stripeAccountId: 'acct_1',
+          stripePaymentIntentId: null,
+          amount: 8000,
+          status: 'none',
+          currentPeriodEnd: null,
+          checkoutUrl: 'https://checkout.stripe.com/pay/cs_1',
+          checkoutSessionId: 'cs_1',
+          canceledByAdmin: false,
+          updatedAt: NOW_ISO,
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          exhibitorId: 'shop-1',
+          billingType: 'one-time',
+          stripeCustomerId: 'cus_1',
+          stripeSubscriptionId: null,
+          stripeAccountId: 'acct_1',
+          stripePaymentIntentId: 'pi_1',
+          amount: 8000,
+          status: 'paid',
+          currentPeriodEnd: null,
+          checkoutUrl: 'https://checkout.stripe.com/pay/cs_1',
+          checkoutSessionId: 'cs_1',
+          canceledByAdmin: false,
+          updatedAt: NOW_ISO,
+        },
+      ]);
+
+    const res = await GET(request(), params());
+    expect(res.status).toBe(200);
+    expect(mocks.reconcileShopBillings).toHaveBeenCalledWith(
+      expect.anything(),
+      'contract-1',
+      expect.arrayContaining([
+        expect.objectContaining({ exhibitorId: 'shop-1', status: 'none' }),
+      ]),
+    );
+    expect(mocks.listShopBillings).toHaveBeenCalledTimes(2);
+    const body = await res.json();
+    expect(body.billings[0].status).toBe('paid');
   });
 });

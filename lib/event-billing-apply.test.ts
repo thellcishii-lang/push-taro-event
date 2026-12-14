@@ -1,9 +1,10 @@
 // lib/event-billing-apply.test.ts
 // 出店者課金の副作用まわり: Webhook 効果の反映（対象特定・冪等・
-// 掲載停止の切り替え）、Checkout 発行、イベント終了時の自動解約
+// 掲載停止の切り替え）、Checkout 発行（従来経路・Connect 経路）、
+// 突き合わせ後の後着 Webhook の二重記録防止、イベント終了時の自動解約
 // （対象はそのイベントの月額サブスクだけ・ベストエフォート）を
 // フェイク Firestore とモック Stripe で検証する。
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Firestore } from 'firebase-admin/firestore';
 
 const mocks = vi.hoisted(() => ({
@@ -42,6 +43,7 @@ vi.mock('stripe', () => {
 const {
   applyStripeWebhookEffect,
   cancelEventSubscriptionsForFinalization,
+  cancelShopBilling,
   getShopBilling,
   saveStripeBillingSettings,
   startShopBilling,
@@ -503,6 +505,29 @@ describe('cancelEventSubscriptionsForFinalization（終了時の自動解約）'
     expect(result).toEqual({ canceledCount: 0, failedCount: 0, errors: [] });
   });
 
+  it('Connect 経路の対象は接続アカウント上で解約する（従来キーが無くても解約できる）', async () => {
+    vi.stubEnv('STRIPE_CONNECT_SECRET_KEY', 'sk_test_platform');
+    const { db, store } = createFakeDb({
+      'events/event-1/shopBillings/shop-1': billingSeed({
+        status: 'active',
+        stripeAccountId: 'acct_1',
+      }),
+    });
+    mocks.stripeSubscriptionsCancel.mockResolvedValue({ id: 'sub_1' });
+
+    const result = await cancelEventSubscriptionsForFinalization(
+      db,
+      'contract-1',
+      'event-1',
+    );
+    expect(result).toEqual({ canceledCount: 1, failedCount: 0, errors: [] });
+    expect(mocks.stripeSubscriptionsCancel).toHaveBeenCalledWith('sub_1', {
+      stripeAccount: 'acct_1',
+    });
+    expect(store.get(BILLING_PATH)?.data.status).toBe('canceled');
+    vi.unstubAllEnvs();
+  });
+
   it('getShopBilling は旧 monthlyAmount 形式の金額も読める', async () => {
     const { db } = createFakeDb({
       [BILLING_PATH]: {
@@ -516,5 +541,252 @@ describe('cancelEventSubscriptionsForFinalization（終了時の自動解約）'
     const billing = await getShopBilling(db, 'event-1', 'shop-1');
     expect(billing?.billingType).toBe('subscription');
     expect(billing?.amount).toBe(2500);
+  });
+});
+
+describe('applyStripeWebhookEffect: 突き合わせ後の二重記録防止', () => {
+  function paymentPaths(store: Map<string, DocEntry>) {
+    return [...store.keys()].filter((path) =>
+      path.startsWith('events/event-1/billingPayments/'),
+    );
+  }
+
+  it('同じ請求書の invoice.paid が別イベントIDで来ても二重記録しない', async () => {
+    const { db, store } = createFakeDb({
+      [BILLING_PATH]: billingSeed({ status: 'none' }),
+    });
+    const object = {
+      id: 'in_1',
+      subscription: 'sub_1',
+      customer: 'cus_1',
+      amount_paid: 3000,
+      metadata: { eventId: 'event-1', exhibitorId: 'shop-1' },
+    };
+    // 突き合わせが先に記録する形（reconcile:invoice:in_1）
+    const first = await applyStripeWebhookEffect(
+      db,
+      'contract-1',
+      stripeEvent('invoice.paid', object, 'reconcile:invoice:in_1'),
+    );
+    expect(first.applied).toBe(true);
+    // 後着の本物 Webhook（別のイベントID）
+    const second = await applyStripeWebhookEffect(
+      db,
+      'contract-1',
+      stripeEvent('invoice.paid', object, 'evt_real_1'),
+    );
+    expect(second).toEqual({ applied: false, duplicate: true });
+    expect(paymentPaths(store)).toHaveLength(1);
+    expect(mocks.setExhibitorBillingSuspended).toHaveBeenCalledTimes(1);
+  });
+
+  it('failed の後の paid は別結果として通す', async () => {
+    const { db, store } = createFakeDb({
+      [BILLING_PATH]: billingSeed({ status: 'none' }),
+    });
+    const failed = await applyStripeWebhookEffect(
+      db,
+      'contract-1',
+      stripeEvent('invoice.payment_failed', {
+        id: 'in_1',
+        subscription: 'sub_1',
+        customer: 'cus_1',
+        amount_due: 3000,
+        metadata: { eventId: 'event-1', exhibitorId: 'shop-1' },
+      }),
+    );
+    expect(failed.applied).toBe(true);
+    const paid = await applyStripeWebhookEffect(
+      db,
+      'contract-1',
+      stripeEvent('invoice.paid', {
+        id: 'in_1',
+        subscription: 'sub_1',
+        customer: 'cus_1',
+        amount_paid: 3000,
+        metadata: { eventId: 'event-1', exhibitorId: 'shop-1' },
+      }),
+    );
+    expect(paid.applied).toBe(true);
+    expect(paymentPaths(store)).toHaveLength(2);
+    expect(store.get(BILLING_PATH)?.data.status).toBe('active');
+  });
+
+  it('一括: 同じ PaymentIntent の支払い済みが別イベントIDで来ても二重記録しない', async () => {
+    const { db, store } = createFakeDb({
+      [BILLING_PATH]: billingSeed({
+        billingType: 'one-time',
+        stripeSubscriptionId: null,
+        status: 'none',
+      }),
+    });
+    const object = {
+      mode: 'payment',
+      payment_status: 'paid',
+      amount_total: 8000,
+      payment_intent: 'pi_1',
+      customer: 'cus_1',
+      metadata: { eventId: 'event-1', exhibitorId: 'shop-1' },
+    };
+    const first = await applyStripeWebhookEffect(
+      db,
+      'contract-1',
+      stripeEvent('checkout.session.completed', object, 'reconcile:cs:cs_1'),
+    );
+    expect(first.applied).toBe(true);
+    const second = await applyStripeWebhookEffect(
+      db,
+      'contract-1',
+      stripeEvent('checkout.session.completed', object, 'evt_real_2'),
+    );
+    expect(second).toEqual({ applied: false, duplicate: true });
+    expect(paymentPaths(store)).toHaveLength(1);
+    expect(mocks.setExhibitorBillingSuspended).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('startShopBilling（Connect 経路）', () => {
+  const CONNECT_PATH = 'organizers/contract-1/billing/connect';
+
+  beforeEach(() => {
+    vi.stubEnv('STRIPE_CONNECT_SECRET_KEY', 'sk_test_platform');
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  function connectSeed(overrides: Record<string, unknown> = {}) {
+    return {
+      accountId: 'acct_1',
+      readyToProcessPayments: true,
+      onboardingComplete: true,
+      requirementsStatus: null,
+      updatedAt: '2026-12-13T00:00:00.000Z',
+      ...overrides,
+    };
+  }
+
+  it('接続済みなら接続アカウント上の Direct Charge で発行し、stripeAccountId を残す', async () => {
+    const { db, store } = createFakeDb({ [CONNECT_PATH]: connectSeed() });
+    mocks.stripeCustomersCreate.mockResolvedValue({ id: 'cus_acct' });
+    mocks.stripeSessionsCreate.mockResolvedValue({
+      id: 'cs_acct',
+      url: 'https://checkout.stripe.com/pay/cs_acct',
+    });
+
+    const result = await startShopBilling(db, {
+      contractId: 'contract-1',
+      eventId: 'event-1',
+      exhibitorId: 'shop-1',
+      exhibitorName: '出店者A',
+      amount: 8000,
+      billingType: 'one-time',
+    });
+    if (!result.ok) throw new Error(`発行に失敗: ${result.error}`);
+    // 顧客もセッションも接続アカウント上で作る
+    expect(mocks.stripeCustomersCreate.mock.calls[0][1]).toEqual({
+      stripeAccount: 'acct_1',
+    });
+    const [params, options] = mocks.stripeSessionsCreate.mock.calls[0];
+    expect(options).toEqual({ stripeAccount: 'acct_1' });
+    expect(params.mode).toBe('payment');
+    expect(params.line_items[0].price_data.unit_amount).toBe(8000);
+    // 取り分は既定 0（application_fee を付けない）
+    expect(params.payment_intent_data.application_fee_amount).toBeUndefined();
+    expect(store.get(BILLING_PATH)?.data).toMatchObject({
+      billingType: 'one-time',
+      amount: 8000,
+      stripeAccountId: 'acct_1',
+      stripeCustomerId: 'cus_acct',
+      checkoutSessionId: 'cs_acct',
+    });
+  });
+
+  it('月額でも Connect 経路で発行する（取り分 0 では application_fee_percent を付けない）', async () => {
+    const { db, store } = createFakeDb({ [CONNECT_PATH]: connectSeed() });
+    mocks.stripeCustomersCreate.mockResolvedValue({ id: 'cus_acct' });
+    mocks.stripeSessionsCreate.mockResolvedValue({
+      id: 'cs_sub',
+      url: 'https://checkout.stripe.com/pay/cs_sub',
+    });
+
+    const result = await startShopBilling(db, {
+      contractId: 'contract-1',
+      eventId: 'event-1',
+      exhibitorId: 'shop-1',
+      exhibitorName: '出店者A',
+      amount: 3000,
+      billingType: 'subscription',
+    });
+    if (!result.ok) throw new Error(`発行に失敗: ${result.error}`);
+    const [params, options] = mocks.stripeSessionsCreate.mock.calls[0];
+    expect(options).toEqual({ stripeAccount: 'acct_1' });
+    expect(params.mode).toBe('subscription');
+    expect(params.subscription_data.application_fee_percent).toBeUndefined();
+    expect(store.get(BILLING_PATH)?.data.stripeAccountId).toBe('acct_1');
+  });
+
+  it('接続途中（決済不可）で従来設定も無ければ接続の続きを案内する', async () => {
+    const { db } = createFakeDb({
+      [CONNECT_PATH]: connectSeed({ readyToProcessPayments: false }),
+    });
+    const result = await startShopBilling(db, {
+      contractId: 'contract-1',
+      eventId: 'event-1',
+      exhibitorId: 'shop-1',
+      exhibitorName: '出店者A',
+      amount: 3000,
+      billingType: 'subscription',
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toContain('Stripeを接続する');
+    expect(mocks.stripeSessionsCreate).not.toHaveBeenCalled();
+  });
+
+  it('プラットフォームキーが無い環境では従来経路だけが動く', async () => {
+    vi.unstubAllEnvs();
+    const { db, store } = createFakeDb({ [CONNECT_PATH]: connectSeed() });
+    mocks.stripeCustomersCreate.mockResolvedValue({ id: 'cus_new' });
+    mocks.stripeSessionsCreate.mockResolvedValue({
+      id: 'cs_own',
+      url: 'https://checkout.stripe.com/pay/cs_own',
+    });
+    await saveStripeBillingSettings(db, 'contract-1', {
+      secretKey: 'sk_live_abcdefghijklmnop',
+      webhookSecret: 'whsec_abcdefghijklmnop',
+    });
+
+    const result = await startShopBilling(db, {
+      contractId: 'contract-1',
+      eventId: 'event-1',
+      exhibitorId: 'shop-1',
+      exhibitorName: '出店者A',
+      amount: 3000,
+      billingType: 'subscription',
+    });
+    if (!result.ok) throw new Error(`発行に失敗: ${result.error}`);
+    expect(mocks.stripeSessionsCreate.mock.calls[0][1]).toBeUndefined();
+    expect(store.get(BILLING_PATH)?.data.stripeAccountId).toBeNull();
+  });
+});
+
+describe('cancelShopBilling（Connect 経路）', () => {
+  it('接続アカウント上のサブスクリプションは接続アカウントを指定して解約する', async () => {
+    vi.stubEnv('STRIPE_CONNECT_SECRET_KEY', 'sk_test_platform');
+    const { db, store } = createFakeDb({
+      [BILLING_PATH]: billingSeed({
+        status: 'active',
+        stripeAccountId: 'acct_1',
+      }),
+    });
+    mocks.stripeSubscriptionsCancel.mockResolvedValue({ id: 'sub_1' });
+
+    const result = await cancelShopBilling(db, 'contract-1', 'event-1', 'shop-1');
+    expect(result.ok).toBe(true);
+    expect(mocks.stripeSubscriptionsCancel).toHaveBeenCalledWith('sub_1', {
+      stripeAccount: 'acct_1',
+    });
+    expect(store.get(BILLING_PATH)?.data.status).toBe('canceled');
+    vi.unstubAllEnvs();
   });
 });

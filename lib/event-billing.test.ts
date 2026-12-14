@@ -425,6 +425,7 @@ describe('finalizationCancelTargets（終了時の自動解約の対象選定）
     billingType: 'subscription',
     stripeCustomerId: 'cus_1',
     stripeSubscriptionId: 'sub_1',
+    stripeAccountId: null,
     stripePaymentIntentId: null,
     amount: 3000,
     status: 'active',
