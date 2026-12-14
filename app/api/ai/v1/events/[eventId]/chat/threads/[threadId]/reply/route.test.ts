@@ -1,6 +1,6 @@
 // app/api/ai/v1/events/[eventId]/chat/threads/[threadId]/reply/route.test.ts
 // AI自動返信 API:
-// - チャット用AIキーの認証が前提（ガードの結果をそのまま返す）
+// - 主催者AIキー（AI編集キー／チャット用キー）の認証が前提（ガードの結果をそのまま返す）
 // - AI自動返信がオフのイベントでは 403 で返信しない
 // - 返信は送信者 'ai' として記録され、来場者へプッシュ通知
 //   フックが呼ばれる
@@ -10,15 +10,15 @@ import { NextResponse } from 'next/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-  requireAiChatKey: vi.fn(),
+  requireOrganizerAiKey: vi.fn(),
   getChatThread: vi.fn(),
   appendChatMessage: vi.fn(),
   markThreadAiEscalated: vi.fn(),
   notifyMemberOfChatReply: vi.fn(),
 }));
 
-vi.mock('@/lib/chat-ai-key', () => ({
-  requireAiChatKey: mocks.requireAiChatKey,
+vi.mock('@/lib/event-auth', () => ({
+  requireOrganizerAiKey: mocks.requireOrganizerAiKey,
 }));
 vi.mock('@/lib/event-chat-store', () => ({
   getChatThread: mocks.getChatThread,
@@ -69,7 +69,7 @@ function threadWith(partial: Partial<ChatThread>): ChatThread {
 }
 
 function guardOk(chat: Partial<EventChatSettings>) {
-  mocks.requireAiChatKey.mockResolvedValue({
+  mocks.requireOrganizerAiKey.mockResolvedValue({
     keyId: 'key-1',
     keyLabel: 'テストキー',
     event: eventWithChat(chat),
@@ -116,7 +116,7 @@ beforeEach(() => {
 
 describe('POST /api/ai/v1/events/[eventId]/chat/threads/[threadId]/reply', () => {
   it('認証ガードで弾かれたらそのまま返し、返信しない', async () => {
-    mocks.requireAiChatKey.mockResolvedValue({
+    mocks.requireOrganizerAiKey.mockResolvedValue({
       error: NextResponse.json({ error: 'APIキーが無効です' }, { status: 401 }),
     });
     const response = await POST(postRequest({ text: '回答です' }), params);

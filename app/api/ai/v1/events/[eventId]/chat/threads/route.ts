@@ -1,5 +1,7 @@
 // app/api/ai/v1/events/[eventId]/chat/threads/route.ts
 // 主催者の AI 向け: 返信待ちの問い合わせ（来場者↔主催者）一覧。
+// 認証は AI編集キー（pta_）と従来のチャット用キー（ptc_）の両方を
+// 受け付ける（requireOrganizerAiKey。E5 で AI編集キーへ寄せた）。
 //
 // AI は定期的にここを見て、答えられるものには reply で返し、
 // 答えられないものは reply の escalate で主催者へ回す（回した
@@ -8,7 +10,7 @@
 // 出店者とクーポンの一覧を一緒に返す（いずれも公開情報だけ。
 // 来場者の個人情報は渡さない）。
 import { NextResponse } from 'next/server';
-import { requireAiChatKey } from '@/lib/chat-ai-key';
+import { requireOrganizerAiKey } from '@/lib/event-auth';
 import { listThreadsAwaitingAiReply } from '@/lib/event-chat-store';
 import { buildNotices, listCampaigns } from '@/lib/event-push';
 import { listCoupons, listExhibitors } from '@/lib/event-coupon';
@@ -22,7 +24,7 @@ export async function GET(
   { params }: { params: Promise<{ eventId: string }> },
 ) {
   const { eventId } = await params;
-  const guard = await requireAiChatKey(request, eventId);
+  const guard = await requireOrganizerAiKey(request, eventId);
   if ('error' in guard) return guard.error;
   const event = guard.event;
 

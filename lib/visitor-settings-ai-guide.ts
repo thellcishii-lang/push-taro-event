@@ -1,12 +1,11 @@
 // lib/visitor-settings-ai-guide.ts
-// 主催者の AI（チャット用 AI キーで接続）向け、来場者画面設定の
-// 接続ガイド（初詣ベース移植 E4）。
+// 主催者の AI（AI編集キーで接続）向け、来場者画面設定の
+// 接続ガイド（初詣ベース移植 E4、E5 で AI編集キーへ移行）。
 //
-// EVENT には主催者の AI編集ガイド全体がまだ無い（E5 で入る想定）
-// ため、E4 では来場者画面設定（帯の表示名・ホーム画面アイコン）
-// の章を独立したガイドとして用意し、
-// GET /api/ai/v1/events/[eventId]/visitor-settings/guide で配信する。
-// E5 で主催者ガイドが入る際は、この章をその中へ取り込む想定。
+// 主催者ガイド全体は lib/event-ai-edit-guide.ts（/ai-edit-guide）に
+// 取り込んだが、この章はイベントID入りの URL で配信する独立ガイド
+// （GET /api/ai/v1/events/[eventId]/visitor-settings/guide）としても
+// 残す（管理画面の案内リンクがこの URL を指すため）。
 //
 // ガイドは接続した AI が読む文章。エンドポイントの URL は
 // origin と eventId から組み立てる（純粋関数）。
@@ -18,12 +17,15 @@ export function buildVisitorSettingsAiGuide(
 ): string {
   const root = origin.replace(/\/+$/, '');
   const settings = `${root}/api/ai/v1/events/${eventId}/visitor-settings`;
+  const images = `${root}/api/ai/v1/events/${eventId}/images`;
   return `# 来場者画面の設定（帯の表示名・ホーム画面アイコン）
 
-主催者の AI キー（チャット設定で発行された \`ptc_\` 形のキー）で
+主催者の AI編集キー（管理画面の設定のAI設定で発行された \`pta_\` 形のキー）で
 接続した AI は、来場者画面の設定を読み書きできます。
 すべてのリクエストに、ヘッダ \`X-AI-Key: ＜主催者から受け取ったキー＞\`
-を付けてください。
+を付けてください。その他の運用（イベント設定・プッシュ・出店者・
+クーポン・課金・チャット）については、AI編集の接続ガイド
+（${root}/ai-edit-guide）を読んでください。
 
 ## 帯の表示名（bandDisplayName）
 
@@ -50,9 +52,13 @@ export function buildVisitorSettingsAiGuide(
 ## ホーム画面アイコン（appIconUrl）
 
 来場者がこのイベントのページをスマホのホーム画面に追加したときに
-出るアイコンです。GET ${settings} で現在の設定を読めますが、
-アイコンの変更はこの API ではできません。主催者が管理画面の
-設定画面（来場者画面設定）で画像を選んで変更します。
-アイコンを変えたいと言われたら、その場所を案内してください。
+出るアイコンです。GET ${settings} で現在の設定が読めます。
+変更は PUT ${settings} に \`{ "appIconUrl": "https://…" }\` を
+送ります（\`null\` で既定アイコンに戻ります。省略で現在値維持）。
+画像ファイルから設定する場合は、まず POST ${images} に
+multipart/form-data（フィールド名 \`file\`）で画像を送って URL を
+作り、その URL を \`appIconUrl\` に設定してください。
+主催者が管理画面の設定画面（来場者画面設定）で画像を選んで
+変更することもできます。
 `;
 }

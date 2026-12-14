@@ -391,15 +391,23 @@ export async function getCoupon(
 }
 
 /**
- * クーポンの内容変更（タイトル・説明・キーワード）。
- * 公開状態（active）は変えない。変更した項目の翻訳は作り直す
+ * クーポンの内容変更（タイトル・説明・キーワード・公開状態）。
+ * 公開状態（active）は主催者の担当で、指定した場合だけ変える
+ * （出店者の自分専用キー経路は active を渡さないため従来どおり
+ * 変わらない。AI編集 E5 で主催者側の切り替えを開く）。
+ * 変更した項目の翻訳は作り直す
  * （翻訳に失敗したら空マップで原文表示にフォールバック）。
  * 対象が無ければ null。
  */
 export async function updateCoupon(
   eventId: string,
   couponId: string,
-  input: { title?: string; description?: string; keywords?: string[] },
+  input: {
+    title?: string;
+    description?: string;
+    keywords?: string[];
+    active?: boolean;
+  },
 ): Promise<EventCoupon | null> {
   const ref = couponsRef(eventId).doc(couponId);
   const snap = await ref.get();
@@ -418,6 +426,9 @@ export async function updateCoupon(
   }
   if (input.keywords !== undefined) {
     update.keywords = input.keywords.map((k) => k.trim()).filter(Boolean);
+  }
+  if (input.active !== undefined) {
+    update.active = input.active;
   }
   if (Object.keys(update).length > 0) {
     await ref.update(update);
