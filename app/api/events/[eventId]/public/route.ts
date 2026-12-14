@@ -28,6 +28,10 @@ export async function GET(
       admissionQrEnabled: event.admissionQrEnabled,
       // 主催者リンク（最大3件、タイトル付きで来場者画面に表示する）
       links: event.links,
+      // 帯の表示名（未設定は null。来場者画面はイベント名に倒す）
+      bandDisplayName: event.bandDisplayName,
+      // ホーム画面アイコン（未設定は null。既定アイコンになる）
+      appIconUrl: event.appIconUrl,
       // チャットボタンを来場者画面に出すかどうか（マスター・表示・機能の合成）
       chatVisible: eventChatVisible(event.chat),
     },

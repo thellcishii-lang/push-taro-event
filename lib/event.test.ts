@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   EventConfig,
   MAX_CONCURRENT_EVENTS,
+  appIconStoragePath,
   canCreateAnotherEvent,
   canDeleteEvent,
   countConcurrentEvents,
@@ -9,7 +10,12 @@ import {
   isFinalizationDue,
   isResetDue,
   isValidResetTime,
+  normalizeAppIconUrl,
+  normalizeBandDisplayName,
+  parseAppIconUrl,
+  parseBandDisplayName,
   receivesCapsPropagation,
+  resolveBandDisplayName,
   resolveCreateStatus,
   subscriberUsage,
   jstDateString,
@@ -210,5 +216,58 @@ describe('subscriberUsage', () => {
 
   it('枠が 0 以下なら 0% normal', () => {
     expect(subscriberUsage(10, 0)).toEqual({ percent: 0, level: 'normal' });
+  });
+});
+
+describe('bandDisplayName（帯の表示名）', () => {
+  it('resolveBandDisplayName: 設定があれば表示名、無ければイベント名（帯は消えない）', () => {
+    expect(resolveBandDisplayName('春の展示会', 'テスト展示会')).toBe('春の展示会');
+    expect(resolveBandDisplayName(null, 'テスト展示会')).toBe('テスト展示会');
+    expect(resolveBandDisplayName(undefined, 'テスト展示会')).toBe('テスト展示会');
+    expect(resolveBandDisplayName('  ', 'テスト展示会')).toBe('テスト展示会');
+  });
+
+  it('parseBandDisplayName: 旧イベント・不正値は null に倒す', () => {
+    expect(parseBandDisplayName(undefined)).toBeNull();
+    expect(parseBandDisplayName(null)).toBeNull();
+    expect(parseBandDisplayName(123)).toBeNull();
+    expect(parseBandDisplayName('')).toBeNull();
+    expect(parseBandDisplayName('あ'.repeat(61))).toBeNull();
+    expect(parseBandDisplayName(' 春の\n展示会 ')).toBe('春の 展示会');
+  });
+
+  it('normalizeBandDisplayName: 未指定・空は null、長すぎる名前と文字列以外は throw', () => {
+    expect(normalizeBandDisplayName(undefined)).toBeNull();
+    expect(normalizeBandDisplayName(null)).toBeNull();
+    expect(normalizeBandDisplayName('')).toBeNull();
+    expect(normalizeBandDisplayName('春の展示会')).toBe('春の展示会');
+    expect(() => normalizeBandDisplayName('あ'.repeat(61))).toThrow();
+    expect(() => normalizeBandDisplayName(123)).toThrow();
+  });
+});
+
+describe('appIconUrl（ホーム画面アイコン）', () => {
+  const url = 'https://storage.googleapis.com/bucket/events/e1/app-icons/a.png';
+
+  it('parseAppIconUrl: https の URL だけ通し、それ以外は null', () => {
+    expect(parseAppIconUrl(url)).toBe(url);
+    expect(parseAppIconUrl(undefined)).toBeNull();
+    expect(parseAppIconUrl(null)).toBeNull();
+    expect(parseAppIconUrl('http://example.com/a.png')).toBeNull();
+    expect(parseAppIconUrl('not-a-url')).toBeNull();
+  });
+
+  it('normalizeAppIconUrl: 未指定・空は null、https 以外は throw', () => {
+    expect(normalizeAppIconUrl(undefined)).toBeNull();
+    expect(normalizeAppIconUrl('')).toBeNull();
+    expect(normalizeAppIconUrl(url)).toBe(url);
+    expect(() => normalizeAppIconUrl('http://example.com/a.png')).toThrow();
+    expect(() => normalizeAppIconUrl(123)).toThrow();
+  });
+
+  it('appIconStoragePath: イベント配下の app-icons', () => {
+    expect(appIconStoragePath('event-1', 'a.png')).toBe(
+      'events/event-1/app-icons/a.png',
+    );
   });
 });
