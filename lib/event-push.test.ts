@@ -10,8 +10,10 @@ import {
   jstDateTimeString,
   localizedCampaignTexts,
   parseCampaignAttachment,
+  pushLinkUrls,
   readCampaignAttachment,
 } from './event-push';
+import { eventVisitorUrl, resolveAppOrigin } from './app-origin';
 
 describe('isFifteenMinuteSlot', () => {
   it('15分刻みの時刻を受け付ける', () => {
@@ -294,5 +296,40 @@ describe('evaluateCampaignRemoval', () => {
     expect(evaluateCampaignRemoval('failed')).toBe('delete');
     expect(evaluateCampaignRemoval('sending')).toBe('blocked');
     expect(evaluateCampaignRemoval('sent')).toBe('blocked');
+  });
+});
+
+describe('pushLinkUrls', () => {
+  it('タップ先は登録用 QR と同じ来場者ページ URL になる', () => {
+    const { targetUrl, iconUrl } = pushLinkUrls('ev1');
+    expect(targetUrl).toBe(eventVisitorUrl('ev1'));
+    expect(targetUrl).toBe(`${resolveAppOrigin()}/e/ev1`);
+    expect(iconUrl).toBe(`${resolveAppOrigin()}/icon-192x192.png`);
+  });
+  it('NEXT_PUBLIC_APP_URL が未設定でも localhost にならない', () => {
+    const original = process.env.NEXT_PUBLIC_APP_URL;
+    delete process.env.NEXT_PUBLIC_APP_URL;
+    try {
+      const { targetUrl, iconUrl } = pushLinkUrls('ev1');
+      expect(targetUrl).not.toContain('localhost');
+      expect(iconUrl).not.toContain('localhost');
+      expect(targetUrl).toBe(eventVisitorUrl('ev1'));
+    } finally {
+      if (original === undefined) delete process.env.NEXT_PUBLIC_APP_URL;
+      else process.env.NEXT_PUBLIC_APP_URL = original;
+    }
+  });
+  it('NEXT_PUBLIC_APP_URL が localhost でも参照せず QR と同じ URL になる', () => {
+    const original = process.env.NEXT_PUBLIC_APP_URL;
+    process.env.NEXT_PUBLIC_APP_URL = 'http://localhost:3000';
+    try {
+      const { targetUrl, iconUrl } = pushLinkUrls('ev 1');
+      expect(targetUrl).toBe(eventVisitorUrl('ev 1'));
+      expect(targetUrl).not.toContain('localhost');
+      expect(iconUrl).not.toContain('localhost');
+    } finally {
+      if (original === undefined) delete process.env.NEXT_PUBLIC_APP_URL;
+      else process.env.NEXT_PUBLIC_APP_URL = original;
+    }
   });
 });
