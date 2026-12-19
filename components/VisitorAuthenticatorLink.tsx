@@ -32,8 +32,28 @@ import type { Locale } from '@/lib/i18n';
 const ACCENT = '#6D28D9';
 const ON_GREEN = '#16a34a';
 
-/** 共通ポータル（Push-taro ポータル）の入口 */
+/** 共通ポータル（Push-taro ポータル）の入口（本人キー未取得時の行き先） */
 const UNIFIED_PORTAL_URL = 'https://push-taro.com/portal';
+
+/**
+ * ブラウザ側で端末 uid から memberId を導く。
+ * サーバー側の lib/event-coupon.ts `memberIdForDevice` と同じ規則
+ * （'device:' 接頭辞付き SHA-256 の16進表記）。規則を変えるときは
+ * 両方を一緒に変えること。
+ */
+async function memberIdForDeviceInBrowser(deviceUid: string): Promise<string> {
+  const data = new TextEncoder().encode(`device:${deviceUid.trim()}`);
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+/** 共通ポータルのセッション発行 URL（本人キーを紐付けてポータルを開く）。 */
+function unifiedPortalSessionUrl(memberId: string): string {
+  const params = new URLSearchParams({ link_product: 'event', link_key: memberId });
+  return `https://push-taro.com/api/portal/session?${params.toString()}`;
+}
 
 type Props = {
   locale: Locale;
@@ -99,6 +119,7 @@ export function VisitorAuthenticatorLink({ locale, mode }: Props) {
   const [linkedRecoveryId, setLinkedRecoveryId] = useState<string | null>(null);
   const [portalCovered, setPortalCovered] = useState(false);
   const [portalRecoveryId, setPortalRecoveryId] = useState<string | null>(null);
+  const [portalUrl, setPortalUrl] = useState(UNIFIED_PORTAL_URL);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [branch, setBranch] = useState<Branch>(mode === 'unregistered' ? 'recover' : 'link');
@@ -165,8 +186,14 @@ export function VisitorAuthenticatorLink({ locale, mode }: Props) {
         setLinkState('off');
         setPortalCovered(false);
         setPortalRecoveryId(null);
+        setPortalUrl(UNIFIED_PORTAL_URL);
         return;
       }
+      // ポータルへのリンクは本人キーを紐付ける入口にする（ポータル側で
+      // 連携の確認が出て、この製品も自動で対象になる）
+      memberIdForDeviceInBrowser(user.uid)
+        .then((memberId) => setPortalUrl(unifiedPortalSessionUrl(memberId)))
+        .catch(() => setPortalUrl(UNIFIED_PORTAL_URL));
       try {
         const token = await user.getIdToken();
         const res = await fetch('/api/authenticator/status', {
@@ -416,7 +443,7 @@ export function VisitorAuthenticatorLink({ locale, mode }: Props) {
                 {t('authPortalUnlinkNote')}
               </p>
               <a
-                href={UNIFIED_PORTAL_URL}
+                href={portalUrl}
                 target="_blank"
                 rel="noreferrer"
                 style={{
@@ -442,7 +469,7 @@ export function VisitorAuthenticatorLink({ locale, mode }: Props) {
             {t('authPortalNote')}
           </p>
           <a
-            href={UNIFIED_PORTAL_URL}
+            href={portalUrl}
             target="_blank"
             rel="noreferrer"
             style={{
@@ -549,7 +576,7 @@ export function VisitorAuthenticatorLink({ locale, mode }: Props) {
                     <p style={{ fontSize: 11, color: '#64748b', lineHeight: 1.7, margin: '0 0 12px' }}>
                       {t('authPortalNote')}{' '}
                       <a
-                        href={UNIFIED_PORTAL_URL}
+                        href={portalUrl}
                         target="_blank"
                         rel="noreferrer"
                         style={{ color: ACCENT, fontWeight: 700 }}
