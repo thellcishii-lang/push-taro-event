@@ -771,6 +771,55 @@ export const UI_TEXT = {
     zh: '发生错误',
     ko: '오류가 발생했습니다',
   },
+  // ─── 共通ポータルの連携（1回の連携で全製品） ───
+  authStatusPortalOn: {
+    ja: '連携済み（ポータル）',
+    en: 'Linked (via portal)',
+    zh: '已关联（门户）',
+    ko: '연동됨(포털)',
+  },
+  authPortalRecoveryIdLine: {
+    ja: 'ポータルの復旧ID: {id}',
+    en: 'Portal recovery ID: {id}',
+    zh: '门户恢复ID：{id}',
+    ko: '포털 복구 ID: {id}',
+  },
+  authPortalCoveredNote: {
+    ja: 'ポータルで連携済みのため、この製品も自動で引き継ぎの対象です。機種変更時はポータルの復旧IDと6桁コードで引き継げます。',
+    en: 'You are linked in the portal, so this product is covered automatically. When you change phones, carry over with your portal recovery ID and 6-digit code.',
+    zh: '您已在门户完成关联，因此本产品也自动成为继承对象。更换手机时，请用门户恢复ID和6位代码进行继承。',
+    ko: '포털에서 연동이 완료되어 이 제품도 자동으로 이어받기 대상입니다. 기기를 바꿀 때는 포털 복구 ID와 6자리 코드로 이어받을 수 있습니다.',
+  },
+  authPortalNote: {
+    ja: '共通ポータルで1回連携すれば、ポータルに入っている全製品が自動で対象になります。あとから増えた製品も自動で対象です。',
+    en: 'Link once in the portal and every product in your portal is covered automatically — including products added later.',
+    zh: '在门户关联一次，门户中的所有产品都会自动成为对象，之后新增的产品也自动包含。',
+    ko: '포털에서 한 번 연동하면 포털에 있는 모든 제품이 자동으로 대상이 되며, 나중에 추가된 제품도 자동으로 포함됩니다.',
+  },
+  authPortalLinkLabel: {
+    ja: '共通ポータルを開く',
+    en: 'Open the portal',
+    zh: '打开门户',
+    ko: '포털 열기',
+  },
+  authPortalUnlinkNote: {
+    ja: 'ポータル連携の解除は共通ポータルから行えます。',
+    en: 'You can remove the portal link from the portal.',
+    zh: '门户关联的解除可在门户中进行。',
+    ko: '포털 연동 해제는 포털에서 할 수 있습니다.',
+  },
+  authRecoverPortalNote: {
+    ja: 'ポータルで連携した方は、ポータルの復旧IDでも引き継げます（全製品共通です）。',
+    en: 'If you linked in the portal, you can also carry over with your portal recovery ID (the same one for every product).',
+    zh: '在门户关联过的用户，也可以用门户恢复ID进行继承（所有产品通用）。',
+    ko: '포털에서 연동하신 분은 포털 복구 ID로도 이어받을 수 있습니다(모든 제품 공통).',
+  },
+  authRecoverDonePortal: {
+    ja: '以前の情報が蘇りました。ポータルの連携で全製品が対象です。',
+    en: 'Your previous information has been restored. Your portal link covers every product.',
+    zh: '以前的信息已恢复。门户关联涵盖所有产品。',
+    ko: '이전 정보가 복원되었습니다. 포털 연동으로 모든 제품이 대상입니다.',
+  },
   chatLoadFailed: {
     ja: '読み込みに失敗しました',
     en: 'Failed to load',

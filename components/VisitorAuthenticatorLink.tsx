@@ -17,6 +17,10 @@
 //   - 文面は4言語辞書（lib/ui-text.ts）から引く。
 //   - 引き継ぎが成功したら、閉じる時に画面を読み直す（本人キーが新しい
 //     端末のものに切り替わり、登録状態の判定をやり直すため）。
+//   - 共通ポータルで連携済みの人は「連携済み（ポータル）」として表示し、
+//     製品単体の連携は求めない（ポータルで1回連携すれば全製品が対象。
+//     解除はポータル側で行うため、ここではトグルを操作できない）。
+//     どちらも無い人には、ポータル連携の案内とポータルへのリンクも出す。
 import { useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { QRCodeSVG } from 'qrcode.react';
@@ -27,6 +31,9 @@ import type { Locale } from '@/lib/i18n';
 
 const ACCENT = '#6D28D9';
 const ON_GREEN = '#16a34a';
+
+/** 共通ポータル（Push-taro ポータル）の入口 */
+const UNIFIED_PORTAL_URL = 'https://push-taro.com/portal';
 
 type Props = {
   locale: Locale;
@@ -90,6 +97,8 @@ export function VisitorAuthenticatorLink({ locale, mode }: Props) {
 
   const [linkState, setLinkState] = useState<LinkState>('loading');
   const [linkedRecoveryId, setLinkedRecoveryId] = useState<string | null>(null);
+  const [portalCovered, setPortalCovered] = useState(false);
+  const [portalRecoveryId, setPortalRecoveryId] = useState<string | null>(null);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [branch, setBranch] = useState<Branch>(mode === 'unregistered' ? 'recover' : 'link');
@@ -137,11 +146,25 @@ export function VisitorAuthenticatorLink({ locale, mode }: Props) {
     return data;
   };
 
+  // 状態APIの応答を画面へ反映する（製品単体の連携＋ポータル連携）
+  const applyStatusData = (data: any) => {
+    setLinkState(data?.linked ? 'on' : 'off');
+    setLinkedRecoveryId(data?.recoveryId || null);
+    setPortalCovered(data?.portalCovered === true);
+    setPortalRecoveryId(
+      typeof data?.portalRecoveryId === 'string' && data.portalRecoveryId
+        ? data.portalRecoveryId
+        : null,
+    );
+  };
+
   // 連携状態の取得（サインイン済みの場合のみ。未サインインならオフ扱い）
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       if (!user) {
         setLinkState('off');
+        setPortalCovered(false);
+        setPortalRecoveryId(null);
         return;
       }
       try {
@@ -153,8 +176,7 @@ export function VisitorAuthenticatorLink({ locale, mode }: Props) {
         });
         const data = await res.json().catch(() => ({}));
         if (res.ok) {
-          setLinkState(data.linked ? 'on' : 'off');
-          setLinkedRecoveryId(data.recoveryId || null);
+          applyStatusData(data);
         } else {
           setLinkState('off');
         }
@@ -230,14 +252,27 @@ export function VisitorAuthenticatorLink({ locale, mode }: Props) {
     setBusy(true);
     setError('');
     try {
-      await callApi('/api/authenticator/recover', {
+      const data = await callApi('/api/authenticator/recover', {
         recoveryId: recoverId,
         code: recoverCode,
       });
-      setLinkState('on');
-      setLinkedRecoveryId(recoverId);
+      const viaPortal = data?.viaPortal === true;
       setRecovered(true);
-      setDoneMessage(t('authRecoverDone'));
+      setDoneMessage(t(viaPortal ? 'authRecoverDonePortal' : 'authRecoverDone'));
+      // 引き継ぎ後は連携の付き方が変わるため、状態を取り直して表示へ反映する
+      // （ポータル経由では製品単体の連携は付かず、ポータル連携の対象になる）
+      try {
+        const status = await callApi('/api/authenticator/status');
+        applyStatusData(status);
+      } catch {
+        if (viaPortal) {
+          setPortalCovered(true);
+          setPortalRecoveryId(recoverId.trim() || null);
+        } else {
+          setLinkState('on');
+          setLinkedRecoveryId(recoverId);
+        }
+      }
     } catch (err: any) {
       setError(err.message);
     } finally {
@@ -263,6 +298,8 @@ export function VisitorAuthenticatorLink({ locale, mode }: Props) {
 
   const handleToggle = () => {
     if (linkState === 'loading' || busy) return;
+    // ポータル連携のみの場合はここでは解除できない（解除はポータルから）
+    if (portalCovered && linkState !== 'on') return;
     if (linkState === 'on') {
       setError('');
       setUnlinkConfirmOpen(true);
@@ -284,6 +321,9 @@ export function VisitorAuthenticatorLink({ locale, mode }: Props) {
   };
 
   const isOn = linkState === 'on';
+  // ポータル連携で守られているが、製品単体の連携は無い状態
+  const isPortalOnly = portalCovered && !isOn;
+  const showOn = isOn || isPortalOnly;
 
   return (
     <div style={cardStyle}>
@@ -305,25 +345,36 @@ export function VisitorAuthenticatorLink({ locale, mode }: Props) {
               fontWeight: 700,
               padding: '2px 8px',
               borderRadius: 999,
-              backgroundColor: isOn ? '#dcfce7' : '#f1f5f9',
-              color: isOn ? '#15803d' : '#64748b',
+              backgroundColor: showOn ? '#dcfce7' : '#f1f5f9',
+              color: showOn ? '#15803d' : '#64748b',
             }}
           >
-            {linkState === 'loading' ? t('authStatusLoading') : isOn ? t('authStatusOn') : t('authStatusOff')}
+            {linkState === 'loading'
+              ? t('authStatusLoading')
+              : isOn
+                ? t('authStatusOn')
+                : isPortalOnly
+                  ? t('authStatusPortalOn')
+                  : t('authStatusOff')}
           </span>
           {isOn && linkedRecoveryId && (
             <p style={{ fontSize: 11, color: '#94a3b8', margin: '4px 0 0' }}>
               {t('authRecoveryIdLine', { id: linkedRecoveryId })}
             </p>
           )}
+          {isPortalOnly && portalRecoveryId && (
+            <p style={{ fontSize: 11, color: '#94a3b8', margin: '4px 0 0' }}>
+              {t('authPortalRecoveryIdLine', { id: portalRecoveryId })}
+            </p>
+          )}
         </div>
         <button
           type="button"
           role="switch"
-          aria-checked={isOn}
+          aria-checked={showOn}
           aria-label={t('authToggleLabel')}
           onClick={handleToggle}
-          disabled={linkState === 'loading'}
+          disabled={linkState === 'loading' || isPortalOnly}
           style={{
             position: 'relative',
             width: 56,
@@ -332,16 +383,16 @@ export function VisitorAuthenticatorLink({ locale, mode }: Props) {
             border: 'none',
             transition: 'background-color 0.2s',
             flexShrink: 0,
-            backgroundColor: isOn ? ON_GREEN : '#cbd5e1',
+            backgroundColor: showOn ? ON_GREEN : '#cbd5e1',
             opacity: linkState === 'loading' ? 0.5 : 1,
-            cursor: 'pointer',
+            cursor: isPortalOnly ? 'default' : 'pointer',
           }}
         >
           <span
             style={{
               position: 'absolute',
               top: 4,
-              left: isOn ? 28 : 4,
+              left: showOn ? 28 : 4,
               width: 24,
               height: 24,
               backgroundColor: '#ffffff',
@@ -352,6 +403,63 @@ export function VisitorAuthenticatorLink({ locale, mode }: Props) {
           />
         </button>
       </div>
+
+      {/* 共通ポータルの連携案内 */}
+      {linkState !== 'loading' && (isPortalOnly || (isOn && portalCovered)) && (
+        <div style={{ marginTop: 12 }}>
+          <p style={{ fontSize: 11, color: '#475569', lineHeight: 1.7, margin: '0 0 4px' }}>
+            {t('authPortalCoveredNote')}
+          </p>
+          {isPortalOnly && (
+            <>
+              <p style={{ fontSize: 11, color: '#94a3b8', lineHeight: 1.7, margin: '0 0 8px' }}>
+                {t('authPortalUnlinkNote')}
+              </p>
+              <a
+                href={UNIFIED_PORTAL_URL}
+                target="_blank"
+                rel="noreferrer"
+                style={{
+                  display: 'inline-block',
+                  padding: '8px 16px',
+                  backgroundColor: '#f1f5f9',
+                  color: '#475569',
+                  fontSize: 12,
+                  fontWeight: 700,
+                  borderRadius: 9,
+                  textDecoration: 'none',
+                }}
+              >
+                {t('authPortalLinkLabel')}
+              </a>
+            </>
+          )}
+        </div>
+      )}
+      {linkState !== 'loading' && !isOn && !portalCovered && (
+        <div style={{ marginTop: 12 }}>
+          <p style={{ fontSize: 11, color: '#475569', lineHeight: 1.7, margin: '0 0 8px' }}>
+            {t('authPortalNote')}
+          </p>
+          <a
+            href={UNIFIED_PORTAL_URL}
+            target="_blank"
+            rel="noreferrer"
+            style={{
+              display: 'inline-block',
+              padding: '8px 16px',
+              backgroundColor: '#f1f5f9',
+              color: '#475569',
+              fontSize: 12,
+              fontWeight: 700,
+              borderRadius: 9,
+              textDecoration: 'none',
+            }}
+          >
+            {t('authPortalLinkLabel')}
+          </a>
+        </div>
+      )}
 
       {/* 認証画面（モーダル） */}
       {modalOpen && (
@@ -438,6 +546,17 @@ export function VisitorAuthenticatorLink({ locale, mode }: Props) {
                     <p style={{ fontSize: 12, color: '#475569', lineHeight: 1.7, margin: '0 0 12px' }}>
                       {t('authLinkIntro')}
                     </p>
+                    <p style={{ fontSize: 11, color: '#64748b', lineHeight: 1.7, margin: '0 0 12px' }}>
+                      {t('authPortalNote')}{' '}
+                      <a
+                        href={UNIFIED_PORTAL_URL}
+                        target="_blank"
+                        rel="noreferrer"
+                        style={{ color: ACCENT, fontWeight: 700 }}
+                      >
+                        {t('authPortalLinkLabel')}
+                      </a>
+                    </p>
                     {setup ? (
                       <>
                         <div style={{ backgroundColor: '#fdf3f2', padding: 16, borderRadius: 16, textAlign: 'center', marginBottom: 12 }}>
@@ -506,6 +625,9 @@ export function VisitorAuthenticatorLink({ locale, mode }: Props) {
                   <div>
                     <p style={{ fontSize: 12, color: '#475569', lineHeight: 1.7, margin: '0 0 12px' }}>
                       {t('authRecoverIntro')}
+                    </p>
+                    <p style={{ fontSize: 11, color: '#64748b', lineHeight: 1.7, margin: '0 0 12px' }}>
+                      {t('authRecoverPortalNote')}
                     </p>
                     <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#64748b', marginBottom: 4 }}>
                       {t('authRecoveryIdInputLabel')}
