@@ -62,6 +62,29 @@ describe('buildAiEditGuide', () => {
     }
   });
 
+  it('ガイド付きセットアップの章があり、画像の受け渡しまで書かれている', () => {
+    const endpoints = aiEditEndpoints('https://example.com/', 'evt-1');
+    expect(endpoints.setupStatus).toBe(
+      'https://example.com/api/ai/v1/events/evt-1/setup-status',
+    );
+    expect(guide).toContain('はじめの進め方（ガイド付きセットアップ）');
+    expect(guide).toContain('/setup-status');
+    expect(guide).toContain('質問に答えること');
+    expect(guide).toContain('画像を渡すこと');
+    expect(guide).toContain('このチャットに送ってください');
+    expect(guide).toContain('残りは');
+    expect(guide).toContain('コンシェルジュ');
+    expect(guide).toContain('この案でどうですか');
+    expect(guide).toContain('来場者画面づくりも同じ進め方');
+    const message = buildAiEditConnectionMessage({
+      origin: 'https://example.com',
+      eventId: 'evt-1',
+      key: 'k',
+    });
+    expect(message).toContain('/setup-status');
+    expect(message).toContain('ガイド付きセットアップ');
+  });
+
   it('キー分離と確認カードの規則を含む', () => {
     expect(guide).toContain('X-AI-Key');
     expect(guide).toContain('pta_');
