@@ -26,6 +26,7 @@ import {
 import { isLocale, normalizeLocale, type Locale } from './i18n';
 import { getEvent } from './event-store';
 import { memberIdForDevice } from './event-coupon';
+import { getMemberAlias } from './member-alias';
 
 export type RegistrationRejection =
   | 'not-live'
@@ -91,7 +92,10 @@ export async function registerEventVisitor(
 
   const now = input.now ?? new Date();
   const today = jstDateString(now);
-  const memberId = memberIdForDevice(input.deviceUid);
+  // ポータル引き継ぎで別名が付いた端末は、本人の memberId で登録する
+  const baseMemberId = memberIdForDevice(input.deviceUid);
+  const memberId =
+    (await getMemberAlias(baseMemberId).catch(() => null)) ?? baseMemberId;
   const subscribersRef = eventRef(eventId).collection(EVENT_SUBCOLLECTIONS.subscribers);
   const membersRef = eventRef(eventId).collection(EVENT_SUBCOLLECTIONS.members);
   const subscriberRef = subscribersRef.doc(memberId);

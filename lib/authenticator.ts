@@ -42,6 +42,7 @@ import { EVENT_SUBCOLLECTIONS, localeTopic } from './event';
 import { SUPPORTED_LOCALES } from './i18n';
 import { claimIdFor, memberIdForDevice } from './event-coupon';
 import { removeUnifiedPortalTiles } from './portal-link';
+import { repointMemberAliases } from './member-alias';
 import {
   listPortalEventIds,
   PORTAL_MEMBERS_COLLECTION,
@@ -619,6 +620,9 @@ export async function transferMemberData(
     if (hadData) transferredEventIds.push(eventId);
     if (oldToken) oldTokens.push({ eventId, token: oldToken });
   }
+
+  // ポータル引き継ぎの別名も新しい memberId へ付け替える
+  await repointMemberAliases(oldKeys.memberId, newKeys.memberId);
 
   await transferPortalData(oldKeys.memberId, newKeys.memberId, eventIds);
 

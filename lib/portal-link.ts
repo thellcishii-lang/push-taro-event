@@ -38,12 +38,16 @@ const SNAPSHOT_UNREAD_FIELD = 'portalBadgeUnread';
 const SNAPSHOT_COUPON_FIELD = 'portalBadgeCoupon';
 /** 購読者レコードに残す「最後に送信できた日（JST の YYYY-MM-DD）」の項目名 */
 const SNAPSHOT_DATE_FIELD = 'portalBadgeSyncedDate';
+/** 購読者レコードに残す「前回送信したタイルのアイコンURL」の項目名 */
+const SNAPSHOT_ICON_FIELD = 'portalBadgeIconUrl';
 
 export interface PortalBadgeCounts {
   /** 未読のお知らせ件数（赤バッジ） */
   unreadCount: number;
   /** 使えるクーポン件数（青バッジ） */
   couponCount: number;
+  /** タイルのアイコンURL（主催者が設定したアプリ用アイコン。未設定は空） */
+  iconUrl?: string;
 }
 
 /** このアプリの共有シークレット（未設定・空なら null）。 */
@@ -78,9 +82,9 @@ export function buildPortalUpsertBody(
     destination: {
       destinationId: tile.eventId,
       name: tile.eventName,
-      // イベントにはアイコン・テーマ色の設定が無い（アプリ内ポータルの
-      // タイルと同じく、未設定で送る）。
-      iconUrl: '',
+      // 主催者が設定したアプリ用アイコン（appIconUrl）をタイルの
+      // アイコンとして送る。テーマ色の設定は無いため未設定で送る。
+      iconUrl: tile.counts.iconUrl ?? '',
       themeColor: null,
       url: tile.url,
       unreadCount: tile.counts.unreadCount,
@@ -111,7 +115,12 @@ export function buildPortalRemoveBody(
  */
 export function badgeCountsChanged(
   snapshot:
-    | { unreadCount?: unknown; couponCount?: unknown; syncedDate?: unknown }
+    | {
+        unreadCount?: unknown;
+        couponCount?: unknown;
+        syncedDate?: unknown;
+        iconUrl?: unknown;
+      }
     | null
     | undefined,
   counts: PortalBadgeCounts,
@@ -125,6 +134,14 @@ export function badgeCountsChanged(
     return true;
   }
   if (todayJst && snapshot.syncedDate !== todayJst) return true;
+  // アイコンが変わっていれば、件数が同じでも送り直す
+  if (
+    counts.iconUrl !== undefined &&
+    (typeof snapshot.iconUrl === 'string' ? snapshot.iconUrl : '') !==
+      counts.iconUrl
+  ) {
+    return true;
+  }
   return false;
 }
 
@@ -168,7 +185,7 @@ export async function postPortalLink(
  * （未消込）の件数。
  */
 export async function computeMemberBadgeCounts(
-  event: Pick<EventConfig, 'id' | 'defaultLocale'>,
+  event: Pick<EventConfig, 'id' | 'defaultLocale' | 'appIconUrl'>,
   memberId: string,
   subscriber: Record<string, unknown> | undefined,
 ): Promise<PortalBadgeCounts> {
@@ -182,7 +199,7 @@ export async function computeMemberBadgeCounts(
   const unreadCount = countUnreadNotices(notices, lastSeenAt);
   const claims = await listClaimsByMember(event.id, memberId);
   const couponCount = claims.filter((c) => c.status === 'claimed').length;
-  return { unreadCount, couponCount };
+  return { unreadCount, couponCount, iconUrl: event.appIconUrl ?? '' };
 }
 
 /**
@@ -213,6 +230,7 @@ export async function refreshUnifiedPortalTile(
     unreadCount: data[SNAPSHOT_UNREAD_FIELD],
     couponCount: data[SNAPSHOT_COUPON_FIELD],
     syncedDate: data[SNAPSHOT_DATE_FIELD],
+    iconUrl: data[SNAPSHOT_ICON_FIELD],
   };
   const todayJst = jstDateString(new Date());
   if (!badgeCountsChanged(snapshot, counts, todayJst)) return;
@@ -230,6 +248,7 @@ export async function refreshUnifiedPortalTile(
       [SNAPSHOT_UNREAD_FIELD]: counts.unreadCount,
       [SNAPSHOT_COUPON_FIELD]: counts.couponCount,
       [SNAPSHOT_DATE_FIELD]: todayJst,
+      [SNAPSHOT_ICON_FIELD]: counts.iconUrl ?? '',
     });
   } catch (error) {
     // スナップショットが残らなくても、次回表示時に送り直すだけなので続行する
