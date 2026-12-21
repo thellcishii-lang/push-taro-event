@@ -69,6 +69,58 @@ describe('GET /api/events/[eventId]/coupons/public（課金停止の除外）', 
     expect(ids).toEqual(['c1']); // c2 は停止中、c3 は非公開
   });
 
+  it('LPを持つ出店者のLPデータが返り、停止中の店は含まれない', async () => {
+    const lpPage = {
+      catchCopy: 'キャッチ',
+      shop: {
+        sellingPoints: [],
+        menuItems: [],
+        story: null,
+        galleryImages: [],
+        shopInfo: { hours: '', location: '', access: '', payment: '', period: '' },
+      },
+    };
+    mocks.listExhibitors.mockResolvedValue([
+      {
+        id: 'shop-1',
+        name: '出店者A',
+        email: 'a@example.com',
+        billingSuspended: false,
+        pageStyle: 'lp',
+        lpPage,
+        chatIconUrl: 'https://example.com/icon.jpg',
+      },
+      {
+        id: 'shop-2',
+        name: '出店者B',
+        email: 'b@example.com',
+        billingSuspended: true,
+        pageStyle: 'lp',
+        lpPage,
+        chatIconUrl: null,
+      },
+      {
+        id: 'shop-3',
+        name: '出店者C',
+        email: 'c@example.com',
+        billingSuspended: false,
+        pageStyle: 'standard',
+        lpPage: null,
+        chatIconUrl: null,
+      },
+    ]);
+    const res = await GET(request(), params());
+    const body = await res.json();
+    expect(body.exhibitorPages).toEqual([
+      {
+        name: '出店者A',
+        pageStyle: 'lp',
+        lpPage,
+        chatIconUrl: 'https://example.com/icon.jpg',
+      },
+    ]);
+  });
+
   it('誰も停止していなければ従来どおり有効なクーポン全件が返る', async () => {
     mocks.listExhibitors.mockResolvedValue([
       { id: 'shop-1', name: '出店者A', email: 'a@example.com', billingSuspended: false },

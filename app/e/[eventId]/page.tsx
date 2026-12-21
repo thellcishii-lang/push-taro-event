@@ -32,6 +32,8 @@ import {
 } from '@/lib/i18n';
 import { uiText } from '@/lib/ui-text';
 import { buildCouponGroups } from '@/lib/coupon-groups';
+import ShopLpPageView from '@/components/ShopLpPageView';
+import type { ExhibitorLpPage } from '@/lib/event-lp-page';
 import { QRCodeSVG } from 'qrcode.react';
 import { ChatOverlay } from '@/components/ChatOverlay';
 import { useEventHomeIcon } from '@/components/EventHomeIcon';
@@ -339,6 +341,14 @@ export default function EventVisitorPage() {
   const [busy, setBusy] = useState(false);
   const [couponQuery, setCouponQuery] = useState('');
   const [coupons, setCoupons] = useState<PublicCoupon[]>([]);
+  // LP風ページを持つ出店者の表示用データ（出店者名 → LP）。
+  // カタログのグループを開いたときにクーポンの上へ出す。
+  const [exhibitorPages, setExhibitorPages] = useState<
+    Map<
+      string,
+      { lpPage: ExhibitorLpPage; chatIconUrl: string | null }
+    >
+  >(new Map());
   const [myClaims, setMyClaims] = useState<MemberClaim[]>([]);
   const [notices, setNotices] = useState<EventNotice[]>([]);
   const [couponMessage, setCouponMessage] = useState('');
@@ -727,7 +737,22 @@ export default function EventVisitorPage() {
     try {
       const res = await fetch(`/api/events/${eventId}/coupons/public?lang=${loc}`);
       const data = await res.json().catch(() => ({}));
-      if (res.ok) setCoupons(data.coupons ?? []);
+      if (res.ok) {
+        setCoupons(data.coupons ?? []);
+        const pages = new Map<
+          string,
+          { lpPage: ExhibitorLpPage; chatIconUrl: string | null }
+        >();
+        for (const page of data.exhibitorPages ?? []) {
+          if (page?.name && page?.lpPage) {
+            pages.set(page.name, {
+              lpPage: page.lpPage,
+              chatIconUrl: page.chatIconUrl ?? null,
+            });
+          }
+        }
+        setExhibitorPages(pages);
+      }
     } catch {
       // 一覧取得の失敗は登録フロー自体を止めない
     }
@@ -2188,6 +2213,21 @@ export default function EventVisitorPage() {
                     {open ? '▾' : '›'}
                   </span>
                 </button>
+                {open &&
+                  (() => {
+                    const lp = exhibitorPages.get(group.exhibitorName);
+                    return lp ? (
+                      <div style={{ padding: '0 10px 4px' }}>
+                        <ShopLpPageView
+                          locale={locale}
+                          eventName={event.name}
+                          shopName={group.exhibitorName}
+                          mainPhotoUrl={lp.chatIconUrl}
+                          lpPage={lp.lpPage}
+                        />
+                      </div>
+                    ) : null;
+                  })()}
                 {open &&
                   group.coupons.map((coupon) => {
                     const claim = myClaims.find((c) => c.couponId === coupon.id);

@@ -211,6 +211,73 @@ export const UI_TEXT = {
     zh: '所有登记信息每天都会全部删除。',
     ko: '등록 정보는 매일 모두 삭제됩니다.',
   },
+  // ─── LP風ページ（ShopLpPageView） ───
+  lpMenuTitle: {
+    ja: 'お品書き',
+    en: 'Menu',
+    zh: '菜单',
+    ko: '메뉴',
+  },
+  lpMenuPriceNote: {
+    ja: '※ 表示価格は税込です。クーポン価格はクーポン提示時の価格です。',
+    en: 'Prices include tax. Coupon prices apply when you show your coupon.',
+    zh: '价格含税。优惠券价格为出示优惠券时的价格。',
+    ko: '표시 가격은 세금 포함입니다. 쿠폰 가격은 쿠폰 제시 시 가격입니다.',
+  },
+  lpStoryTitle: {
+    ja: 'こだわり',
+    en: 'Our story',
+    zh: '我们的坚持',
+    ko: '가게의 고집',
+  },
+  lpGalleryTitle: {
+    ja: 'ギャラリー',
+    en: 'Gallery',
+    zh: '相册',
+    ko: '갤러리',
+  },
+  lpShopInfoTitle: {
+    ja: '出店情報',
+    en: 'Shop information',
+    zh: '出店信息',
+    ko: '출점 정보',
+  },
+  lpHours: {
+    ja: '営業時間',
+    en: 'Hours',
+    zh: '营业时间',
+    ko: '영업시간',
+  },
+  lpLocation: {
+    ja: '出店場所',
+    en: 'Location',
+    zh: '出店地点',
+    ko: '출점 장소',
+  },
+  lpAccessLabel: {
+    ja: 'アクセス',
+    en: 'Access',
+    zh: '交通',
+    ko: '오시는 길',
+  },
+  lpPayment: {
+    ja: 'お支払い',
+    en: 'Payment',
+    zh: '支付方式',
+    ko: '결제',
+  },
+  lpPeriodLabel: {
+    ja: '出店期間',
+    en: 'Dates',
+    zh: '出店期间',
+    ko: '출점 기간',
+  },
+  lpCouponOff: {
+    ja: 'クーポンで{amount}円引き',
+    en: '¥{amount} off with coupon',
+    zh: '用优惠券减{amount}日元',
+    ko: '쿠폰으로 {amount}엔 할인',
+  },
   couponsTitle: {
     ja: 'クーポン',
     en: 'Coupons',

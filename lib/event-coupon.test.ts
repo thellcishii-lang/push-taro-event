@@ -146,6 +146,8 @@ describe('visibleCatalogCoupons（課金停止中の出店者をカタログか�
     chatComment: '',
     chatIconUrl: null,
     chatActive: false,
+    pageStyle: 'standard',
+    lpPage: null,
   });
 
   it('停止中出店者のクーポンだけが消える', () => {

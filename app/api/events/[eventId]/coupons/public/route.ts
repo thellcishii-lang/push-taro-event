@@ -13,6 +13,7 @@ import {
 } from '@/lib/event-coupon';
 import { getEvent } from '@/lib/event-store';
 import { normalizeLocale, pickLocalizedText } from '@/lib/i18n';
+import { hasShopLpContent } from '@/lib/event-lp-page';
 
 export const dynamic = 'force-dynamic';
 
@@ -43,5 +44,20 @@ export async function GET(
     exhibitorName: coupon.exhibitorName,
     keywords: coupon.keywords,
   }));
-  return NextResponse.json({ coupons });
+  // LP風ページを持つ出店者の表示用データ（掲載停止中はクーポンと
+  // 同じく渡さない）。来場者画面はカタログの出店者グループを開いた
+  // ときに、このLPをクーポンの上に出す。
+  const exhibitorPages = exhibitors
+    .filter(
+      (exhibitor) =>
+        !exhibitor.billingSuspended &&
+        (exhibitor.pageStyle === 'lp' || hasShopLpContent(exhibitor.lpPage)),
+    )
+    .map((exhibitor) => ({
+      name: exhibitor.name,
+      pageStyle: exhibitor.pageStyle,
+      lpPage: exhibitor.lpPage,
+      chatIconUrl: exhibitor.chatIconUrl,
+    }));
+  return NextResponse.json({ coupons, exhibitorPages });
 }
