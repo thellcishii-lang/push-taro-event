@@ -26,8 +26,8 @@ function ids(input: Partial<VisitorTileInput>): string[] {
 }
 
 describe('buildVisitorTiles', () => {
-  it('何も無い登録前は言語タイルだけ', () => {
-    expect(ids({})).toEqual(['language']);
+  it('何も無い登録前は言語と引き継ぎ・連携のタイルだけ', () => {
+    expect(ids({})).toEqual(['language', 'link']);
   });
 
   it('登録前でも案内PDF・リンクは出る', () => {
@@ -35,6 +35,7 @@ describe('buildVisitorTiles', () => {
       'pdf',
       'links',
       'language',
+      'link',
     ]);
   });
 
@@ -45,24 +46,26 @@ describe('buildVisitorTiles', () => {
       noticesCount: 2,
       admissionQrEnabled: true,
     };
-    expect(ids(data)).toEqual(['language']);
+    expect(ids(data)).toEqual(['language', 'link']);
     expect(ids({ ...data, memberVisible: true })).toEqual([
       'my-coupons',
       'catalog',
       'notices',
       'qr',
       'language',
+      'link',
     ]);
   });
 
   it('件数が0のセクションは出ない', () => {
     expect(ids({ memberVisible: true, couponsCount: 0 })).toEqual([
       'language',
+      'link',
     ]);
   });
 
   it('チャットタイルは chatAvailable のときだけ出るアクションタイル', () => {
-    expect(ids({ chatAvailable: false })).toEqual(['language']);
+    expect(ids({ chatAvailable: false })).toEqual(['language', 'link']);
     const tiles = buildVisitorTiles({
       ...BASE,
       chatAvailable: true,
@@ -71,7 +74,7 @@ describe('buildVisitorTiles', () => {
     const chat = tiles.find((tile) => tile.id === 'chat');
     expect(chat?.kind).toBe('action');
     expect(chat?.meta).toEqual({ type: 'unread', count: 3 });
-    expect(tiles.map((tile) => tile.id)).toEqual(['chat', 'language']);
+    expect(tiles.map((tile) => tile.id)).toEqual(['chat', 'language', 'link']);
   });
 
   it('補助行: 件数・QR保存状態が入る', () => {
@@ -113,6 +116,7 @@ describe('buildVisitorTiles', () => {
       'pdf',
       'links',
       'language',
+      'link',
     ]);
   });
 });
