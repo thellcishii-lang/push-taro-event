@@ -50,10 +50,20 @@ export async function POST(
     return NextResponse.json({ error: '有効な fcmToken が必要です' }, { status: 400 });
   }
   const lang = typeof body.lang === 'string' ? body.lang : undefined;
+  // 'heal'（自動付け直し）以外は本人の明示的な有効化として扱う
+  const source = body.source === 'heal' ? 'heal' : 'explicit';
 
-  const result = await registerEventVisitor(eventId, { deviceUid, fcmToken, lang });
+  const result = await registerEventVisitor(eventId, {
+    deviceUid,
+    fcmToken,
+    lang,
+    source,
+  });
   if (!result.ok) {
     return NextResponse.json({ error: result.error }, { status: result.status });
   }
-  return NextResponse.json({ ok: true, memberId: result.memberId }, { status: 201 });
+  return NextResponse.json(
+    { ok: true, memberId: result.memberId, pushEnabled: result.pushEnabled },
+    { status: 201 },
+  );
 }

@@ -20,6 +20,7 @@ import {
   localeTopic,
 } from './event';
 import { normalizeLocale, type Locale } from './i18n';
+import { subscriberTokens } from './event-register';
 import { updateEvent } from './event-store';
 import {
   buildAndPersistFinalReport,
@@ -58,7 +59,10 @@ export function resetTargets(
   kind: 'daily' | 'finalize',
 ): EventSubcollection[] {
   if (kind === 'finalize') return [...ALL_SUBCOLLECTIONS];
-  // 日次リセット
+  // 日次リセット。購読（subscribers）の消去とトピック解除はEVENTの核
+  // （「数字は残り、人は残りません」）なので、初詣 #145 の購読維持は
+  // 入れない。消えた購読は、許可済み端末が開き直したときの自動付け直し
+  // （register の source: 'heal'）で戻る。
   if (mode === 'full-daily') return [...ALL_SUBCOLLECTIONS];
   // keep-phones: 端末情報と取得・消込記録は期間中保持し、購読だけ毎日リセット
   return [EVENT_SUBCOLLECTIONS.subscribers];
@@ -147,11 +151,12 @@ export function groupSubscriberTokensByLocale(
 ): Map<Locale, string[]> {
   const byLocale = new Map<Locale, string[]>();
   for (const data of docs) {
-    const token = data.fcmToken;
-    if (typeof token !== 'string' || token.length === 0) continue;
+    // 開く場所ごとの複数トークンをすべて対象にする（旧形式の単一分も含む）
+    const tokens = subscriberTokens(data);
+    if (tokens.length === 0) continue;
     const locale = normalizeLocale(data.lang);
     const list = byLocale.get(locale) ?? [];
-    list.push(token);
+    list.push(...tokens);
     byLocale.set(locale, list);
   }
   return byLocale;

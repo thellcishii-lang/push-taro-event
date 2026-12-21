@@ -64,6 +64,15 @@ describe('groupSubscriberTokensByLocale', () => {
     expect(byLocale.get('ja')).toEqual(['tok-1', 'tok-2']);
   });
 
+  it('1人の複数トークン（開く場所ごと）をすべて対象にする', () => {
+    const byLocale = groupSubscriberTokensByLocale([
+      { fcmTokens: ['tok-1', 'tok-2'], fcmToken: 'tok-2', lang: 'ja' },
+      { fcmTokens: [], fcmToken: 'tok-3', lang: 'en' },
+    ]);
+    expect(byLocale.get('ja')).toEqual(['tok-1', 'tok-2']);
+    expect(byLocale.get('en')).toEqual(['tok-3']);
+  });
+
   it('空入力では空の Map を返す', () => {
     expect(groupSubscriberTokensByLocale([]).size).toBe(0);
   });

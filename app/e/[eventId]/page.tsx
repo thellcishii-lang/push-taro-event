@@ -261,6 +261,28 @@ const sectionCloseButtonStyle: React.CSSProperties = {
   cursor: 'pointer',
 };
 
+// 画面上部のイベントアイコン。主催者が設定したアイコン（appIconUrl）が
+// あればそれを出し、未設定のときだけ既定のピンにする。
+function EventHeaderIcon({ appIconUrl }: { appIconUrl?: string | null }) {
+  if (!appIconUrl) return <PinLogo />;
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={appIconUrl}
+      alt=""
+      aria-hidden="true"
+      style={{
+        width: 44,
+        height: 44,
+        borderRadius: 12,
+        objectFit: 'cover',
+        flexShrink: 0,
+        boxShadow: '0 3px 8px rgba(109, 40, 217, 0.35)',
+      }}
+    />
+  );
+}
+
 function PinLogo() {
   return (
     <div
@@ -294,9 +316,13 @@ export default function EventVisitorPage() {
   const [event, setEvent] = useState<PublicEvent | null>(null);
   const [phase, setPhase] = useState<Phase>('loading');
   const [user, setUser] = useState<User | null>(null);
-  // 共通ポータル連携用の本人キー（memberId）。登録状態の確認や登録の
-  // 応答で返ってきたら保持する（分からない間はキー無しで開く）。
-  const [memberId, setMemberId] = useState<string | null>(null);
+  // 本人の実際の購読（サーバー側トークン）の有無。通知の有効表示は
+  // 現在の開き方ではなくこちらで出す。
+  const [pushEnabled, setPushEnabled] = useState(false);
+  // 通知オフの確認表示と実行中・失敗の状態
+  const [pushOffConfirmOpen, setPushOffConfirmOpen] = useState(false);
+  const [pushOffBusy, setPushOffBusy] = useState(false);
+  const [pushOffFailed, setPushOffFailed] = useState(false);
   // 共通ポータルのタイルから開かれたか（「マイポータルに戻る」導線と
   // 通知案内の出し分けに使う。セッション中は保持する）
   const [fromPortal, setFromPortal] = useState(false);
@@ -487,10 +513,14 @@ export default function EventVisitorPage() {
 
   // 登録済みの端末で開き直したときは、登録フローを出し直さない。
   // 端末認証のセッションが端末に残っていればサーバーに登録状態を確認し、
-  // 現在のリセット範囲で登録済みならそのまま利用画面（done）へ進める。
-  // あわせて、通知許可が既にある場合だけトークンを裏で付け直す
-  // （トークンが変わっていてもプッシュが届き続けるようにするため。
-  // ここでは requestPermission を呼ばず、許可ダイアログは絶対に出さない）。
+  // 購読が有効ならそのまま利用画面（done）へ進める。あわせて、通知許可が
+  // 既にある場合だけトークンを裏で付け直す（トークンが変わっていても
+  // プッシュが届き続けるようにするため。購読は日次リセットでは消えないが、
+  // トークン消失後の自己修復として、未登録でも許可済みなら付け直して
+  // 登録済みに戻す。本人が通知をオフにしている場合はサーバー側で
+  // 付け直さない）。ここでは requestPermission を呼ばず、許可ダイアログは
+  // 絶対に出さない。iPhone のブラウザタブでは通知を受け取れないため
+  // 付け直しはしない（ホーム画面アプリ側の購読をそのまま使う）。
   const registrationStatusCheckedRef = useRef<string | null>(null);
   useEffect(() => {
     if (!user || !event || event.status !== 'live' || !handoffReady) return;
@@ -505,28 +535,60 @@ export default function EventVisitorPage() {
           headers: { Authorization: `Bearer ${idToken}` },
         });
         const data = await res.json().catch(() => ({}));
-        if (!cancelled && typeof data.memberId === 'string' && data.memberId) {
-          setMemberId(data.memberId);
-        }
         if (!res.ok || cancelled) return;
-        if (!data.registered) return;
-        setPhase((p) => (p === 'register' ? 'done' : p));
-        if (
-          typeof Notification !== 'undefined' &&
-          Notification.permission === 'granted'
-        ) {
-          const fcmToken = await requestFCMToken({ shopName: event.name });
-          if (fcmToken && !cancelled) {
-            const refreshToken = await user.getIdToken();
-            await fetch(`/api/events/${eventId}/register`, {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                Authorization: 'Bearer ' + refreshToken,
-              },
-              body: JSON.stringify({ fcmToken, lang: locale }),
-            });
+        const registered = data.registered === true;
+        const pushOn =
+          typeof data.pushEnabled === 'boolean'
+            ? data.pushEnabled
+            : registered;
+        if (!cancelled) setPushEnabled(pushOn);
+        // 通知をオフにしている間は登録バナー（再度オンにする入口）を
+        // 出したままにする
+        if (pushOn) setPhase((p) => (p === 'register' ? 'done' : p));
+        // トークンの付け直し（失敗しても画面はそのまま出す）。
+        // 未登録でも許可済みなら付け直して登録済みに戻す（トークン
+        // 消失後の自己修復。許可ダイアログは出ない）。
+        try {
+          const isIosDevice = /iphone|ipad|ipod/i.test(
+            window.navigator.userAgent,
+          );
+          const isStandaloneNow =
+            (window.navigator as unknown as { standalone?: boolean })
+              .standalone === true ||
+            window.matchMedia('(display-mode: standalone)').matches;
+          if (isIosDevice && !isStandaloneNow) return;
+          if (
+            typeof Notification === 'undefined' ||
+            Notification.permission !== 'granted'
+          ) {
+            return;
           }
+          const fcmToken = await requestFCMToken({ shopName: event.name });
+          if (!fcmToken || cancelled) return;
+          const refreshToken = await user.getIdToken();
+          const healRes = await fetch(`/api/events/${eventId}/register`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: 'Bearer ' + refreshToken,
+            },
+            // 自動付け直しであることを伝える（本人が通知をオフにしている
+            // 場合はサーバー側で登録し直さない）
+            body: JSON.stringify({ fcmToken, lang: locale, source: 'heal' }),
+          });
+          if (!cancelled && healRes.ok) {
+            const healData = await healRes.json().catch(() => ({}));
+            // 本人がオフにしている場合は pushEnabled: false が返る。
+            // そのときは登録バナー（再度オンにする入口）を出したままにする。
+            if (healData.pushEnabled === false) {
+              setPushEnabled(false);
+            } else {
+              setPushEnabled(true);
+              setPhase((p) => (p === 'register' ? 'done' : p));
+            }
+          }
+        } catch {
+          // 付け直しに失敗しても画面は止めない（次に開いたとき再試行される）
         }
       } catch {
         // 状態が確認できなくても通常の登録フローは止めない
@@ -574,7 +636,10 @@ export default function EventVisitorPage() {
       const isIos = /iphone|ipad|ipod/i.test(window.navigator.userAgent);
       if (isIos && !isStandalone) {
         setMessage(
-          uiText(locale, fromPortal ? 'portalIosNote' : 'iosStandalone'),
+          uiText(
+            locale,
+            fromPortal ? 'portalIosEnableGuide' : 'iosStandalone',
+          ),
         );
         return;
       }
@@ -613,21 +678,46 @@ export default function EventVisitorPage() {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${idToken}`,
         },
-        body: JSON.stringify({ fcmToken, lang: locale }),
+        // 明示的な有効化（通知オフ状態があれば解除される）
+        body: JSON.stringify({ fcmToken, lang: locale, source: 'explicit' }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setMessage(data.error ?? uiText(locale, 'registerFailed'));
         return;
       }
-      if (typeof data.memberId === 'string' && data.memberId) {
-        setMemberId(data.memberId);
-      }
+      setPushEnabled(true);
       setPhase('done');
     } catch {
       setMessage(uiText(locale, 'registerRetry'));
     } finally {
       setBusy(false);
+    }
+  };
+
+  // 通知をオフにする。全トークンの解除とオフ状態の記録はサーバー側で行い、
+  // 成功したら登録バナー（再度オンにする入口）に戻す。
+  const handlePushOff = async () => {
+    if (!user || pushOffBusy) return;
+    setPushOffBusy(true);
+    setPushOffFailed(false);
+    try {
+      const idToken = await user.getIdToken();
+      const res = await fetch(`/api/events/${eventId}/notifications/off`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+      if (!res.ok) {
+        setPushOffFailed(true);
+        return;
+      }
+      setPushEnabled(false);
+      setPushOffConfirmOpen(false);
+      setPhase('register');
+    } catch {
+      setPushOffFailed(true);
+    } finally {
+      setPushOffBusy(false);
     }
   };
 
@@ -927,14 +1017,6 @@ export default function EventVisitorPage() {
     (new Date(`${event.endDate}T23:59:59`).getTime() - Date.now()) / 86_400_000,
   );
 
-  // 連携ボタンの行き先は共通ポータル（push-taro.com）。セッション発行の
-  // 入口へ、製品 ID と本人キー（memberId）を連携パラメータで渡す。
-  // 本人キーが取れていない間はキー無しで開く（向こうで共通会員が
-  // 発行され、この端末の参加先は登録 API 側の同期でも紐付く）。
-  const portalHref = memberId
-    ? `https://push-taro.com/api/portal/session?link_product=event&link_key=${memberId}`
-    : 'https://push-taro.com/api/portal/session?link_product=event';
-
   // 上部タイル列に出すタイル（表示条件と並び順は lib/visitor-tiles.ts）。
   // 会員向けセクションは、従来どおりログイン済みで登録中・登録完了の
   // ときだけ出す。案内PDF・主催者リンク・言語は登録前から見える。
@@ -1013,7 +1095,7 @@ export default function EventVisitorPage() {
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <PinLogo />
+          <EventHeaderIcon appIconUrl={event.appIconUrl} />
           <div>
             <p
               style={{
@@ -1268,6 +1350,16 @@ export default function EventVisitorPage() {
       {phase === 'register' && (
         <section style={{ ...cardStyle, marginTop: 20, padding: 16 }}>
           <p style={{ fontSize: 14, margin: 0 }}>{uiText(locale, 'registerIntro')}</p>
+          {/* ポータルから iPhone のブラウザで開かれた場合、通知の有効化は
+              ホーム画面のアイコン側で行うことを先に伝える */}
+          {fromPortal && iosContext.isIos && !iosContext.isStandalone && (
+            <p style={{ fontSize: 13, color: '#475569', margin: '10px 0 0', lineHeight: 1.7 }}>
+              {uiText(locale, 'portalIosEnableGuide')}
+            </p>
+          )}
+          <p style={{ fontSize: 13, color: '#475569', margin: '10px 0 0', lineHeight: 1.7 }}>
+            {uiText(locale, 'reinstallNote')}
+          </p>
         </section>
       )}
 
@@ -1284,36 +1376,99 @@ export default function EventVisitorPage() {
               locale={locale}
               mode={phase === 'done' ? 'registered' : 'unregistered'}
             />
-            <a
-              href={portalHref}
-              style={{
-                display: 'block',
-                marginTop: 12,
-                padding: '12px 0',
-                textAlign: 'center',
-                borderRadius: 12,
-                backgroundColor: '#ffffff',
-                border: '1px solid rgba(76, 29, 149, 0.28)',
-                color: VIOLET,
-                fontSize: 14,
-                fontWeight: 700,
-                textDecoration: 'none',
-              }}
-            >
-              {uiText(locale, 'authPortalLinkLabel')}
-            </a>
+            {/* 共通ポータルへの入口は VisitorAuthenticatorLink 側に一本化した
+                （以前はここにも同じボタンがあり、入口が2つ並んでいた） */}
           </div>
         )}
 
       {phase === 'done' && (
         <section style={{ ...cardStyle, marginTop: 20, padding: 16 }}>
           <p style={{ fontSize: 17, fontWeight: 700, margin: 0 }}>{uiText(locale, 'doneTitle')}</p>
-          {/* ポータルからブラウザで開かれた場合、通知はホーム画面の
-              アイコン側に届くことを伝える */}
-          {fromPortal && iosContext.isIos && !iosContext.isStandalone && (
-            <p style={{ fontSize: 13, color: '#475569', margin: '8px 0 0' }}>
-              {uiText(locale, 'portalIosNote')}
-            </p>
+          {/* 通知の有効表示は本人の実際の購読（pushEnabled）で出す。
+              ポータルから iPhone のブラウザで開かれた場合は、通知が
+              ホーム画面のアイコン側に届くことを伝える。 */}
+          {pushEnabled &&
+            (fromPortal && iosContext.isIos && !iosContext.isStandalone ? (
+              <p style={{ fontSize: 13, color: '#475569', margin: '8px 0 0' }}>
+                {uiText(locale, 'portalIosNote')}
+              </p>
+            ) : (
+              <p style={{ fontSize: 13, color: '#475569', margin: '8px 0 0' }}>
+                {uiText(locale, 'pushEnabledNote')}
+              </p>
+            ))}
+          {/* 通知のオフ。オンにしたあと止める場所が無い、という指摘への
+              対応。確認を挟んでから全トークンを解除する。 */}
+          {pushEnabled && !pushOffConfirmOpen && (
+            <button
+              type="button"
+              onClick={() => {
+                setPushOffFailed(false);
+                setPushOffConfirmOpen(true);
+              }}
+              style={{
+                marginTop: 10,
+                padding: '8px 14px',
+                fontSize: 13,
+                fontWeight: 700,
+                color: '#475569',
+                backgroundColor: '#ffffff',
+                border: '1px solid #cbd5e1',
+                borderRadius: 999,
+                cursor: 'pointer',
+              }}
+            >
+              {uiText(locale, 'pushOffButton')}
+            </button>
+          )}
+          {pushEnabled && pushOffConfirmOpen && (
+            <div style={{ marginTop: 10 }}>
+              <p style={{ fontSize: 13, color: '#334155', lineHeight: 1.7, margin: 0 }}>
+                {uiText(locale, 'pushOffConfirm')}
+              </p>
+              {pushOffFailed && (
+                <p style={{ fontSize: 13, color: '#dc2626', margin: '8px 0 0' }}>
+                  {uiText(locale, 'pushOffFailed')}
+                </p>
+              )}
+              <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+                <button
+                  type="button"
+                  onClick={() => void handlePushOff()}
+                  disabled={pushOffBusy}
+                  style={{
+                    padding: '8px 16px',
+                    fontSize: 13.5,
+                    fontWeight: 700,
+                    color: '#ffffff',
+                    backgroundColor: VIOLET,
+                    border: 'none',
+                    borderRadius: 999,
+                    cursor: pushOffBusy ? 'default' : 'pointer',
+                    opacity: pushOffBusy ? 0.6 : 1,
+                  }}
+                >
+                  {uiText(locale, 'pushOffConfirmYes')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPushOffConfirmOpen(false)}
+                  disabled={pushOffBusy}
+                  style={{
+                    padding: '8px 16px',
+                    fontSize: 13.5,
+                    fontWeight: 700,
+                    color: '#475569',
+                    backgroundColor: '#ffffff',
+                    border: '1px solid #cbd5e1',
+                    borderRadius: 999,
+                    cursor: pushOffBusy ? 'default' : 'pointer',
+                  }}
+                >
+                  {uiText(locale, 'pushOffCancel')}
+                </button>
+              </div>
+            </div>
           )}
           <p style={{ fontSize: 14, marginTop: 12 }}>{uiText(locale, 'dailyResetNote')}</p>
           <p style={{ fontSize: 14, marginTop: 8 }}>
