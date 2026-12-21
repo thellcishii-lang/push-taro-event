@@ -156,6 +156,8 @@ function seedAll() {
   fake.seed('memberFriendBlocks', PAIR, { memberIds: [A, B], blockedBy: [A, B] });
   fake.seed('memberFriendSettings', A, { acceptRequests: false });
   fake.seed('memberChatThreads', PAIR, { memberIds: [A, B] });
+  // ポータル引き継ぎの別名（端末キー → 本人キー）も友達関係と同じ扱い
+  fake.seed('memberUidAliases', B, { memberId: A, source: 'portal-handoff' });
 }
 
 function expectPortalFriendDataKept() {
@@ -163,6 +165,8 @@ function expectPortalFriendDataKept() {
   expect(fake.count('memberFriendBlocks')).toBe(1);
   expect(fake.count('memberFriendSettings')).toBe(1);
   expect(fake.count('memberChatThreads')).toBe(1);
+  // 別名も日次リセット・終了処理を生き残る（端末キーの結び付けが要るため）
+  expect(fake.count('memberUidAliases')).toBe(1);
   // 消去された本人の側だけがイベント側で消え、ブロックは
   // 両者の分がそのまま残る（相手のブロックも自分のブロックも）
   expect(fake.get('memberFriendBlocks', PAIR)).toEqual({

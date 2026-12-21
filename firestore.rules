@@ -91,6 +91,9 @@ service cloud.firestore {
     match /memberFriendships/{document=**} {
       allow read, write: if isAdmin();
     }
+    match /memberUidAliases/{document=**} {
+      allow read, write: if isAdmin();
+    }
     match /memberFriendSettings/{document=**} {
       allow read, write: if isAdmin();
     }

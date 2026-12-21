@@ -13,6 +13,7 @@
 import { FieldValue } from 'firebase-admin/firestore';
 import { authAdmin, db } from './firebase-admin';
 import { memberIdForDevice } from './event-coupon';
+import { getMemberAlias } from './member-alias';
 
 export const PORTAL_PROFILES_COLLECTION = 'portalProfiles';
 export const PORTAL_MEMBERS_COLLECTION = 'portalMembers';
@@ -249,10 +250,17 @@ export async function resolvePortalMember(
   if (!authHeader?.startsWith('Bearer ')) return null;
   try {
     const decoded = await authAdmin.verifyIdToken(authHeader.slice(7));
-    if (typeof decoded.uid !== 'string' || !decoded.uid) {
+    const baseMemberId =
+      typeof decoded.uid === 'string' && decoded.uid
+        ? memberIdForDevice(decoded.uid)
+        : null;
+    if (!baseMemberId || typeof decoded.uid !== 'string' || !decoded.uid) {
       return null;
     }
-    return { memberId: memberIdForDevice(decoded.uid), uid: decoded.uid };
+    // ポータル引き継ぎで別名が付いた端末は、本人の memberId として扱う
+    const memberId =
+      (await getMemberAlias(baseMemberId).catch(() => null)) ?? baseMemberId;
+    return { memberId, uid: decoded.uid };
   } catch {
     return null;
   }

@@ -33,7 +33,11 @@ describe('buildPortalUpsertBody', () => {
       eventId: 'ev-1',
       eventName: '見本市',
       url: 'https://example.com/e/ev-1',
-      counts: { unreadCount: 2, couponCount: 3 },
+      counts: {
+        unreadCount: 2,
+        couponCount: 3,
+        iconUrl: 'https://example.com/icon.png',
+      },
     });
     expect(body).toEqual({
       action: 'upsert',
@@ -42,7 +46,7 @@ describe('buildPortalUpsertBody', () => {
       destination: {
         destinationId: 'ev-1',
         name: '見本市',
-        iconUrl: '',
+        iconUrl: 'https://example.com/icon.png',
         themeColor: null,
         url: 'https://example.com/e/ev-1',
         unreadCount: 2,
@@ -120,6 +124,38 @@ describe('badgeCountsChanged', () => {
     expect(
       badgeCountsChanged({ unreadCount: 1, couponCount: 2 }, counts, '2026-12-21'),
     ).toBe(true);
+  });
+
+  it('is true when counts match but the icon changed', () => {
+    const withIcon = {
+      unreadCount: 1,
+      couponCount: 2,
+      iconUrl: 'https://example.com/new.png',
+    };
+    expect(
+      badgeCountsChanged(
+        {
+          unreadCount: 1,
+          couponCount: 2,
+          syncedDate: '2026-12-21',
+          iconUrl: 'https://example.com/old.png',
+        },
+        withIcon,
+        '2026-12-21',
+      ),
+    ).toBe(true);
+    expect(
+      badgeCountsChanged(
+        {
+          unreadCount: 1,
+          couponCount: 2,
+          syncedDate: '2026-12-21',
+          iconUrl: 'https://example.com/new.png',
+        },
+        withIcon,
+        '2026-12-21',
+      ),
+    ).toBe(false);
   });
 });
 
