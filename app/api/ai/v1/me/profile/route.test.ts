@@ -1,6 +1,7 @@
 // app/api/ai/v1/me/profile/route.test.ts
 // 自分専用キーのプロフィール:
-// - 変更できるのは chatComment / chatIconUrl / lang だけ
+// - 変更できるのは chatComment / chatIconUrl / lang / lpPage / pageStyle
+// - pageStyle 'lp' は必須スロット不足だと 400（lpMissing）で保存しない
 // - 主催者管理の項目（name・email・billingSuspended・chatActive）は 400
 // - 検証は出店者画面と同じ純粋関数を通す（ひとこと60文字・https）
 import { NextResponse } from 'next/server';
@@ -10,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   requireExhibitorAiKey: vi.fn(),
   updateExhibitorChatProfile: vi.fn(),
   updateExhibitorLanguage: vi.fn(),
+  updateExhibitorLpPage: vi.fn(),
   recordExhibitorAiLog: vi.fn(),
 }));
 
@@ -19,6 +21,7 @@ vi.mock('@/lib/event-auth', () => ({
 vi.mock('@/lib/event-coupon', () => ({
   updateExhibitorChatProfile: mocks.updateExhibitorChatProfile,
   updateExhibitorLanguage: mocks.updateExhibitorLanguage,
+  updateExhibitorLpPage: mocks.updateExhibitorLpPage,
 }));
 vi.mock('@/lib/exhibitor-ai-log', () => ({
   recordExhibitorAiLog: mocks.recordExhibitorAiLog,
@@ -36,6 +39,8 @@ const exhibitor = {
   chatComment: '本日も営業中',
   chatIconUrl: null,
   chatActive: false,
+  pageStyle: 'standard' as const,
+  lpPage: null,
 };
 
 function patchRequest(body: unknown) {
@@ -57,6 +62,7 @@ beforeEach(() => {
   });
   mocks.updateExhibitorChatProfile.mockResolvedValue(undefined);
   mocks.updateExhibitorLanguage.mockResolvedValue(undefined);
+  mocks.updateExhibitorLpPage.mockResolvedValue({ ok: true });
   mocks.recordExhibitorAiLog.mockResolvedValue(undefined);
 });
 
@@ -150,5 +156,51 @@ describe('PATCH /api/ai/v1/me/profile', () => {
       'exhibitor-1',
       'en',
     );
+  });
+
+  it('必須スロット不足のまま pageStyle を lp にすると 400 で保存しない', async () => {
+    mocks.updateExhibitorLpPage.mockResolvedValue({
+      ok: false,
+      lpMissing: ['キャッチコピー', 'メニュー・価格'],
+    });
+    const res = await PATCH(patchRequest({ pageStyle: 'lp' }));
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.lpMissing).toEqual(['キャッチコピー', 'メニュー・価格']);
+    expect(mocks.recordExhibitorAiLog).not.toHaveBeenCalled();
+  });
+
+  it('lpPage と pageStyle を一緒に送ると検証済みスロットで保存する', async () => {
+    const res = await PATCH(
+      patchRequest({
+        lpPage: {
+          catchCopy: '焼きたて熱々',
+          shop: {
+            menuItems: [{ name: 'たこ焼き8個', price: 600, couponPrice: 500 }],
+            shopInfo: { hours: '9:00〜17:00', location: '屋台エリア3番' },
+          },
+        },
+        pageStyle: 'lp',
+      }),
+    );
+    expect(res.status).toBe(200);
+    expect(mocks.updateExhibitorLpPage).toHaveBeenCalledWith(
+      'event-1',
+      'exhibitor-1',
+      expect.objectContaining({
+        pageStyle: 'lp',
+        lpPage: expect.objectContaining({ catchCopy: '焼きたて熱々' }),
+      }),
+      expect.objectContaining({ id: 'exhibitor-1' }),
+    );
+    const body = await res.json();
+    expect(body.profile.pageStyle).toBe('lp');
+    expect(body.profile.lpMissing).toEqual([]);
+  });
+
+  it('不正な pageStyle は 400', async () => {
+    const res = await PATCH(patchRequest({ pageStyle: 'basic' }));
+    expect(res.status).toBe(400);
+    expect(mocks.updateExhibitorLpPage).not.toHaveBeenCalled();
   });
 });

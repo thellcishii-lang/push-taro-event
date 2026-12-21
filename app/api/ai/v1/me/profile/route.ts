@@ -2,7 +2,8 @@
 // 出店者の自分専用キー: 自分のプロフィールの取得・変更。
 // 対象は自分のレコードだけ（キーから特定した本人）。
 // EVENT の出店者プロフィールは、チャットのひとこと（chatComment）・
-// チャットアイコン（chatIconUrl）・表示言語（lang）。変更は送った
+// チャットアイコン（chatIconUrl）・表示言語（lang）・LPページ
+// （lpPage / pageStyle）。変更は送った
 // 項目だけを書き換え、出店者画面の保存と同じ検証・同じ保存
 // （validateShopChatComment / updateExhibitorChatProfile /
 // updateExhibitorLanguage）を通す。
@@ -15,8 +16,15 @@ import { requireExhibitorAiKey } from '@/lib/event-auth';
 import {
   updateExhibitorChatProfile,
   updateExhibitorLanguage,
+  updateExhibitorLpPage,
   type EventExhibitor,
 } from '@/lib/event-coupon';
+import {
+  missingLpSlots,
+  normalizeLpPageInput,
+  type ExhibitorLpPage,
+  type ExhibitorPageStyle,
+} from '@/lib/event-lp-page';
 import { validateShopChatComment } from '@/lib/event-chat-settings';
 import { normalizeChatIconUrl } from '@/lib/event-chat';
 import { isLocale } from '@/lib/i18n';
@@ -25,7 +33,13 @@ import { recordExhibitorAiLog } from '@/lib/exhibitor-ai-log';
 export const dynamic = 'force-dynamic';
 
 /** このキーで変更できる項目。 */
-const WRITABLE_FIELDS = ['chatComment', 'chatIconUrl', 'lang'] as const;
+const WRITABLE_FIELDS = [
+  'chatComment',
+  'chatIconUrl',
+  'lang',
+  'lpPage',
+  'pageStyle',
+] as const;
 
 /** 主催者・システム管理で変更できない項目（送ると案内する）。 */
 const ORGANIZER_FIELDS = [
@@ -47,6 +61,10 @@ function profileOf(exhibitor: EventExhibitor) {
     // 読み取り専用の状態（AI が出店者に説明できるように出す）。
     billingSuspended: exhibitor.billingSuspended,
     chatActive: exhibitor.chatActive,
+    pageStyle: exhibitor.pageStyle,
+    lpPage: exhibitor.lpPage,
+    // LP風で公開するために不足している必須スロット（AI が質問する材料）
+    lpMissing: missingLpSlots(exhibitor.lpPage),
   };
 }
 
@@ -138,6 +156,49 @@ export async function PATCH(request: Request) {
     });
     if (chatComment !== undefined) updated.chatComment = chatComment;
     if (chatIconUrl !== undefined) updated.chatIconUrl = chatIconUrl;
+  }
+  if (body.lpPage !== undefined || body.pageStyle !== undefined) {
+    let lpPage: ExhibitorLpPage | null | undefined;
+    if (body.lpPage !== undefined) {
+      try {
+        lpPage = normalizeLpPageInput(body.lpPage);
+      } catch (error) {
+        return NextResponse.json(
+          {
+            error:
+              error instanceof Error ? error.message : 'LPページの形式が不正です',
+          },
+          { status: 400 },
+        );
+      }
+    }
+    let pageStyle: ExhibitorPageStyle | undefined;
+    if (body.pageStyle !== undefined) {
+      if (body.pageStyle !== 'standard' && body.pageStyle !== 'lp') {
+        return NextResponse.json(
+          { error: "pageStyle は 'standard' または 'lp' で指定してください" },
+          { status: 400 },
+        );
+      }
+      pageStyle = body.pageStyle;
+    }
+    const result = await updateExhibitorLpPage(
+      eventId,
+      exhibitor.id,
+      { lpPage, pageStyle },
+      exhibitor,
+    );
+    if (!result.ok) {
+      return NextResponse.json(
+        {
+          error: `LP風で公開するには必須スロットが不足しています: ${result.lpMissing.join('・')}。不足分を出店者に聞いて lpPage を埋めてから、もう一度 pageStyle: 'lp' を送ってください。`,
+          lpMissing: result.lpMissing,
+        },
+        { status: 400 },
+      );
+    }
+    if (lpPage !== undefined) updated.lpPage = lpPage;
+    if (pageStyle !== undefined) updated.pageStyle = pageStyle;
   }
   if (body.lang !== undefined) {
     if (!isLocale(body.lang)) {

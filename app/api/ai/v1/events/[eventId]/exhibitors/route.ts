@@ -7,6 +7,7 @@
 import { NextResponse } from 'next/server';
 import { requireAiEditKey } from '@/lib/event-auth';
 import { listExhibitors, type EventExhibitor } from '@/lib/event-coupon';
+import { missingLpSlots } from '@/lib/event-lp-page';
 import {
   ExhibitorAccessError,
   registerExhibitor,
@@ -24,6 +25,10 @@ export function toAiExhibitor(exhibitor: EventExhibitor) {
     lang: exhibitor.lang,
     billingSuspended: exhibitor.billingSuspended,
     chatActive: exhibitor.chatActive,
+    pageStyle: exhibitor.pageStyle,
+    lpPage: exhibitor.lpPage,
+    // LP風で公開するために不足している必須スロット（AI が質問する材料）
+    lpMissing: missingLpSlots(exhibitor.lpPage),
   };
 }
 

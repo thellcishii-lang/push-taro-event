@@ -21,6 +21,13 @@ import { getEvent } from './event-store';
 import { normalizeLocale, parseLocalizedTexts, pickLocalizedText, resolveLocale, type Locale } from './i18n';
 import { translateText } from './translate';
 import { uiText } from './ui-text';
+import {
+  missingLpSlots,
+  parseLpPage,
+  parsePageStyle,
+  type ExhibitorLpPage,
+  type ExhibitorPageStyle,
+} from './event-lp-page';
 
 // exhibitors / coupons はリセット・終了削除の対象外（個人情報を含まない台帳）。
 // 削除対象は EVENT_SUBCOLLECTIONS の4つ（subscribers/members/claims/redemptions）。
@@ -63,6 +70,16 @@ export interface EventExhibitor {
    * チャット画面で有効化する（支払いの記録は出店者課金の既存フロー）。
    */
   chatActive: boolean;
+  /**
+   * ページの見せ方。'lp' はLP風ページ、'standard' は従来表示。
+   * 未設定（旧ドキュメント）は 'standard'。
+   */
+  pageStyle: ExhibitorPageStyle;
+  /**
+   * LP風ページのスロット（lib/event-lp-page.ts）。未設定・中身の無い
+   * 旧ドキュメントは null（従来表示）。
+   */
+  lpPage: ExhibitorLpPage | null;
 }
 
 function mapExhibitor(
@@ -89,6 +106,8 @@ function mapExhibitor(
         ? data.chatIconUrl
         : null,
     chatActive: data.chatActive === true,
+    pageStyle: parsePageStyle(data.pageStyle),
+    lpPage: parseLpPage(data.lpPage),
   };
 }
 
@@ -218,6 +237,41 @@ export async function updateExhibitorChatProfile(
     .update(update);
 }
 
+export type UpdateExhibitorLpResult =
+  | { ok: true }
+  | { ok: false; lpMissing: string[] };
+
+/**
+ * 出店者のLPページ（スロットと見せ方）を保存する。
+ * pageStyle を 'lp' にする場合は、保存後のLPで必須スロット
+ * （missingLpSlots）が揃っていること。不足があれば保存せず、
+ * 不足一覧を返す（API は 400 + lpMissing で AI に提示する）。
+ * 主写真（chatIconUrl）は必須に含めない。
+ */
+export async function updateExhibitorLpPage(
+  eventId: string,
+  exhibitorId: string,
+  patch: { lpPage?: ExhibitorLpPage | null; pageStyle?: ExhibitorPageStyle },
+  current: Pick<EventExhibitor, 'lpPage' | 'pageStyle'>,
+): Promise<UpdateExhibitorLpResult> {
+  const nextLpPage = patch.lpPage !== undefined ? patch.lpPage : current.lpPage;
+  const nextPageStyle =
+    patch.pageStyle !== undefined ? patch.pageStyle : current.pageStyle;
+  if (nextPageStyle === 'lp') {
+    const lpMissing = missingLpSlots(nextLpPage);
+    if (lpMissing.length > 0) return { ok: false, lpMissing };
+  }
+  const update: Record<string, unknown> = {};
+  if (patch.lpPage !== undefined) update.lpPage = patch.lpPage;
+  if (patch.pageStyle !== undefined) update.pageStyle = patch.pageStyle;
+  if (Object.keys(update).length === 0) return { ok: true };
+  await eventRef(eventId)
+    .collection(EVENT_EXHIBITORS_COLLECTION)
+    .doc(exhibitorId)
+    .update(update);
+  return { ok: true };
+}
+
 /** 出店者の表示言語（個人の選択）を保存する。 */
 export async function updateExhibitorLanguage(
   eventId: string,
@@ -280,6 +334,8 @@ export async function createExhibitor(
     chatComment: '',
     chatIconUrl: null,
     chatActive: false,
+    pageStyle: 'standard',
+    lpPage: null,
   };
   // hasAccessCode はドキュメントの accessCode フィールドから導く表示用の値で、
   // 保存するのは実フィールド（email / lang）だけ。
