@@ -18,7 +18,7 @@
 // - 削除（remove）は、本人データ（members）を消すタイミングに合わせる。
 //   イベント終了処理でタイルも一緒に消える。
 import { db } from './firebase-admin';
-import { EVENT_SUBCOLLECTIONS, type EventConfig } from './event';
+import { EVENT_SUBCOLLECTIONS, jstDateString, type EventConfig } from './event';
 import { getEvent } from './event-store';
 import { buildNotices, listCampaigns } from './event-push';
 import { listClaimsByMember } from './event-coupon';
@@ -36,6 +36,8 @@ export const PORTAL_LINK_SECRET_ENV = 'PORTAL_LINK_SECRET';
 /** 購読者レコードに残す「前回送信したバッジ件数」の項目名 */
 const SNAPSHOT_UNREAD_FIELD = 'portalBadgeUnread';
 const SNAPSHOT_COUPON_FIELD = 'portalBadgeCoupon';
+/** 購読者レコードに残す「最後に送信できた日（JST の YYYY-MM-DD）」の項目名 */
+const SNAPSHOT_DATE_FIELD = 'portalBadgeSyncedDate';
 
 export interface PortalBadgeCounts {
   /** 未読のお知らせ件数（赤バッジ） */
@@ -103,16 +105,27 @@ export function buildPortalRemoveBody(
 /**
  * バッジ件数が前回送信値（スナップショット）から変わったかどうか（純粋関数）。
  * スナップショットが無い（未送信）場合は「変わった」として送る。
+ * 件数が同じでも、前回送信日が今日（JST）でなければ送り直す（1日1回）。
+ * ポータル側で会員の付け替え等が起きてタイルが移っていない場合でも、
+ * 翌日に本人の画面を開いた時点でタイルが戻るようにするため。
  */
 export function badgeCountsChanged(
-  snapshot: { unreadCount?: unknown; couponCount?: unknown } | null | undefined,
+  snapshot:
+    | { unreadCount?: unknown; couponCount?: unknown; syncedDate?: unknown }
+    | null
+    | undefined,
   counts: PortalBadgeCounts,
+  todayJst?: string,
 ): boolean {
   if (!snapshot) return true;
-  return (
+  if (
     snapshot.unreadCount !== counts.unreadCount ||
     snapshot.couponCount !== counts.couponCount
-  );
+  ) {
+    return true;
+  }
+  if (todayJst && snapshot.syncedDate !== todayJst) return true;
+  return false;
 }
 
 type FetchFn = typeof fetch;
@@ -174,8 +187,9 @@ export async function computeMemberBadgeCounts(
 
 /**
  * 本人のタイルを共通ポータルへ登録・同期する。
- * 登録時とイベントトップ表示時から呼ぶ。件数が前回送信値と同じなら
- * 送らない。送信できたらスナップショットを購読者レコードに残す
+ * 登録時とイベントトップ表示時から呼ぶ。件数が前回送信値と同じで、
+ * 今日すでに送れている場合は送らない（件数が同じでも日が変われば
+ * 送り直す）。送信できたらスナップショットを購読者レコードに残す
  * （送れなかった場合は残さず、次回表示時に再送を試みる）。
  * シークレット未設定なら何もしない。
  */
@@ -198,8 +212,10 @@ export async function refreshUnifiedPortalTile(
   const snapshot = {
     unreadCount: data[SNAPSHOT_UNREAD_FIELD],
     couponCount: data[SNAPSHOT_COUPON_FIELD],
+    syncedDate: data[SNAPSHOT_DATE_FIELD],
   };
-  if (!badgeCountsChanged(snapshot, counts)) return;
+  const todayJst = jstDateString(new Date());
+  if (!badgeCountsChanged(snapshot, counts, todayJst)) return;
   const sent = await postPortalLink(
     buildPortalUpsertBody(memberId, {
       eventId,
@@ -213,6 +229,7 @@ export async function refreshUnifiedPortalTile(
     await subscriberRef.update({
       [SNAPSHOT_UNREAD_FIELD]: counts.unreadCount,
       [SNAPSHOT_COUPON_FIELD]: counts.couponCount,
+      [SNAPSHOT_DATE_FIELD]: todayJst,
     });
   } catch (error) {
     // スナップショットが残らなくても、次回表示時に送り直すだけなので続行する

@@ -100,6 +100,27 @@ describe('badgeCountsChanged', () => {
       badgeCountsChanged({ unreadCount: 1, couponCount: 5 }, counts),
     ).toBe(true);
   });
+
+  it('is true when counts match but the last sync was not today (JST)', () => {
+    expect(
+      badgeCountsChanged(
+        { unreadCount: 1, couponCount: 2, syncedDate: '2026-12-20' },
+        counts,
+        '2026-12-21',
+      ),
+    ).toBe(true);
+    expect(
+      badgeCountsChanged(
+        { unreadCount: 1, couponCount: 2, syncedDate: '2026-12-21' },
+        counts,
+        '2026-12-21',
+      ),
+    ).toBe(false);
+    // 旧控え（syncedDate なし）は送り直しになる
+    expect(
+      badgeCountsChanged({ unreadCount: 1, couponCount: 2 }, counts, '2026-12-21'),
+    ).toBe(true);
+  });
 });
 
 describe('postPortalLink', () => {
