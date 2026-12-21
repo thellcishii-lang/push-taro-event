@@ -39,7 +39,11 @@ function params() {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.verifyIdToken.mockResolvedValue({ uid: DEVICE_UID });
-  mocks.getVisitorRegistrationStatus.mockResolvedValue({ ok: true, registered: true });
+  mocks.getVisitorRegistrationStatus.mockResolvedValue({
+    ok: true,
+    registered: true,
+    pushEnabled: true,
+  });
 });
 
 describe('GET /api/events/[eventId]/registration-status', () => {
@@ -48,6 +52,7 @@ describe('GET /api/events/[eventId]/registration-status', () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
       registered: true,
+      pushEnabled: true,
       memberId: memberIdForDevice(DEVICE_UID),
     });
     expect(mocks.getVisitorRegistrationStatus).toHaveBeenCalledWith(
@@ -57,11 +62,31 @@ describe('GET /api/events/[eventId]/registration-status', () => {
   });
 
   it('未登録なら registered=false を返す', async () => {
-    mocks.getVisitorRegistrationStatus.mockResolvedValue({ ok: true, registered: false });
+    mocks.getVisitorRegistrationStatus.mockResolvedValue({
+      ok: true,
+      registered: false,
+      pushEnabled: false,
+    });
     const res = await GET(request(), params());
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
       registered: false,
+      pushEnabled: false,
+      memberId: memberIdForDevice(DEVICE_UID),
+    });
+  });
+
+  it('通知オフの間は registered=true でも pushEnabled=false を返す', async () => {
+    mocks.getVisitorRegistrationStatus.mockResolvedValue({
+      ok: true,
+      registered: true,
+      pushEnabled: false,
+    });
+    const res = await GET(request(), params());
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      registered: true,
+      pushEnabled: false,
       memberId: memberIdForDevice(DEVICE_UID),
     });
   });

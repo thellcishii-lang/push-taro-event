@@ -3,7 +3,9 @@ import { describe, expect, it } from 'vitest';
 import {
   evaluateRegistration,
   isCurrentSubscriber,
+  mergeSubscriberTokens,
   registrationScopeStartDate,
+  subscriberTokens,
 } from './event-register';
 import { memberIdForDevice } from './event-coupon';
 
@@ -101,5 +103,33 @@ describe('isCurrentSubscriber', () => {
     expect(
       isCurrentSubscriber({ fcmToken: 'token' }, { resetTime: '00:00' }, new Date('2026-11-08T10:00:00+09:00')),
     ).toBe(true);
+  });
+});
+
+describe('subscriberTokens', () => {
+  it('新形式の配列と旧形式の単一トークンの両方を読む', () => {
+    expect(subscriberTokens({ fcmTokens: ['a', 'b'], fcmToken: 'b' })).toEqual(['a', 'b']);
+    expect(subscriberTokens({ fcmToken: 'a' })).toEqual(['a']);
+    expect(subscriberTokens({ fcmTokens: ['a'], fcmToken: 'c' })).toEqual(['a', 'c']);
+  });
+  it('空・不正な値は除く', () => {
+    expect(subscriberTokens({ fcmTokens: ['', 123, null], fcmToken: '' })).toEqual([]);
+    expect(subscriberTokens(undefined)).toEqual([]);
+    expect(subscriberTokens(null)).toEqual([]);
+  });
+});
+
+describe('mergeSubscriberTokens', () => {
+  it('新しいトークンを末尾に加える', () => {
+    expect(mergeSubscriberTokens(['a'], 'b')).toEqual({ tokens: ['a', 'b'], dropped: [] });
+  });
+  it('同じトークンは最新位置へ移す', () => {
+    expect(mergeSubscriberTokens(['a', 'b'], 'a')).toEqual({ tokens: ['b', 'a'], dropped: [] });
+  });
+  it('上限を超えた分は古い順に外す', () => {
+    expect(mergeSubscriberTokens(['a', 'b', 'c'], 'd', 3)).toEqual({
+      tokens: ['b', 'c', 'd'],
+      dropped: ['a'],
+    });
   });
 });
