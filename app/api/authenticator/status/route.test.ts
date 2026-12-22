@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   getVerifiedIdentity: vi.fn(),
   findActiveLinkByUid: vi.fn(),
   fetchPortalCoverage: vi.fn(),
+  getMemberAlias: vi.fn(),
 }));
 
 vi.mock('@/lib/rate-limit', () => ({
@@ -25,6 +26,10 @@ vi.mock('@/lib/portal-authenticator-client', async (importOriginal) => {
   return { ...actual, fetchPortalCoverage: mocks.fetchPortalCoverage };
 });
 
+vi.mock('@/lib/member-alias', () => ({
+  getMemberAlias: mocks.getMemberAlias,
+}));
+
 const { POST } = await import('./route');
 
 function request() {
@@ -40,6 +45,7 @@ beforeEach(() => {
   mocks.getVerifiedIdentity.mockResolvedValue({ uid: 'uid-1', memberId: 'member-1' });
   mocks.findActiveLinkByUid.mockResolvedValue(null);
   mocks.fetchPortalCoverage.mockResolvedValue(null);
+  mocks.getMemberAlias.mockResolvedValue(null);
 });
 
 describe('POST /api/authenticator/status', () => {
@@ -57,6 +63,7 @@ describe('POST /api/authenticator/status', () => {
       recoveryId: null,
       portalCovered: false,
       portalRecoveryId: null,
+      memberId: 'member-1',
     });
   });
 
@@ -72,6 +79,7 @@ describe('POST /api/authenticator/status', () => {
       recoveryId: null,
       portalCovered: true,
       portalRecoveryId: '8KQ3Z-9W4MD',
+      memberId: 'member-1',
     });
     expect(mocks.fetchPortalCoverage).toHaveBeenCalledWith('member-1');
   });
@@ -106,6 +114,7 @@ describe('POST /api/authenticator/status', () => {
       recoveryId: 'LOCAL12345',
       portalCovered: true,
       portalRecoveryId: '8KQ3Z-9W4MD',
+      memberId: 'member-1',
     });
   });
 
@@ -123,5 +132,23 @@ describe('POST /api/authenticator/status', () => {
     expect(data.linked).toBe(true);
     expect(data.portalCovered).toBe(false);
     expect(data.portalRecoveryId).toBeNull();
+  });
+
+  it('別名が付いた端末は、別名解決済み memberId で判定して返す（タイル同期と同じキー）', async () => {
+    mocks.getMemberAlias.mockResolvedValue('member-resolved');
+    const res = await POST(request());
+    const data = await res.json();
+    expect(data.memberId).toBe('member-resolved');
+    expect(mocks.getMemberAlias).toHaveBeenCalledWith('member-1');
+    expect(mocks.fetchPortalCoverage).toHaveBeenCalledWith('member-resolved');
+  });
+
+  it('別名の確認に失敗しても端末キーで進める（画面を止めない）', async () => {
+    mocks.getMemberAlias.mockRejectedValue(new Error('firestore down'));
+    const res = await POST(request());
+    expect(res.status).toBe(200);
+    const data = await res.json();
+    expect(data.memberId).toBe('member-1');
+    expect(mocks.fetchPortalCoverage).toHaveBeenCalledWith('member-1');
   });
 });

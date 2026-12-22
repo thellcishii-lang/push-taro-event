@@ -45,6 +45,7 @@ import {
   type VisitorTileId,
 } from '@/lib/visitor-tiles';
 import { syncAppBadge } from '@/lib/app-badge';
+import { unifiedPortalSessionUrl } from '@/lib/portal-link-shared';
 import { Html5Qrcode } from 'html5-qrcode';
 
 interface PublicEventLink {
@@ -118,8 +119,6 @@ interface EventNotice {
 }
 
 const VIOLET = '#6D28D9';
-/** 共通ポータル（マイポータル）の入口 */
-const PORTAL_HOME_URL = 'https://push-taro.com/portal';
 const VIOLET_BRIGHT = '#7C3AED';
 const CLAIM_BLUE = '#2563eb';
 const INK = '#17122b';
@@ -328,6 +327,11 @@ export default function EventVisitorPage() {
   // 共通ポータルのタイルから開かれたか（「マイポータルに戻る」導線と
   // 通知案内の出し分けに使う。セッション中は保持する）
   const [fromPortal, setFromPortal] = useState(false);
+  // 共通ポータル入口の本人キー（registration-status / register が返す
+  // 別名解決済み memberId。タイル同期の identityKey と同じキー）。
+  // 「マイポータルに戻る」は素の /portal ではなくキー付き入口を使う
+  // （キー無しではクッキーが無い場合に別の共通会員が作られてしまう）。
+  const [portalMemberId, setPortalMemberId] = useState<string | null>(null);
   // ポータル引き継ぎトークン（検証が終わるまで登録状態の確認を待つ）
   const [handoffToken, setHandoffToken] = useState<string | null>(null);
   const [handoffReady, setHandoffReady] = useState(true);
@@ -546,6 +550,9 @@ export default function EventVisitorPage() {
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok || cancelled) return;
+        if (typeof data.memberId === 'string' && data.memberId) {
+          setPortalMemberId(data.memberId);
+        }
         const registered = data.registered === true;
         const pushOn =
           typeof data.pushEnabled === 'boolean'
@@ -588,6 +595,9 @@ export default function EventVisitorPage() {
           });
           if (!cancelled && healRes.ok) {
             const healData = await healRes.json().catch(() => ({}));
+            if (typeof healData.memberId === 'string' && healData.memberId) {
+              setPortalMemberId(healData.memberId);
+            }
             // 本人がオフにしている場合は pushEnabled: false が返る。
             // そのときは登録バナー（再度オンにする入口）を出したままにする。
             if (healData.pushEnabled === false) {
@@ -608,6 +618,30 @@ export default function EventVisitorPage() {
       cancelled = true;
     };
   }, [user, event, eventId, locale, handoffReady]);
+
+  // 「マイポータルに戻る」: 本人キーがまだ取れていない場合は取り直して
+  // からキー付き入口へ遷移する（素の /portal では別会員を作り得る）。
+  // 取り直しても分からなければ遷移しない。
+  const handlePortalReturnClick = async (
+    clickEvent: React.MouseEvent<HTMLAnchorElement>,
+  ) => {
+    if (portalMemberId) return;
+    clickEvent.preventDefault();
+    if (!user) return;
+    try {
+      const idToken = await user.getIdToken();
+      const res = await fetch(`/api/events/${eventId}/registration-status`, {
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+      const data = res.ok ? await res.json().catch(() => ({})) : {};
+      if (typeof data.memberId === 'string' && data.memberId) {
+        setPortalMemberId(data.memberId);
+        window.location.href = unifiedPortalSessionUrl(data.memberId);
+      }
+    } catch {
+      // キー付き入口が取れないときは遷移しない（別会員を作らない）
+    }
+  };
 
   const handleLocaleChange = async (next: Locale) => {
     setLocale(next);
@@ -695,6 +729,9 @@ export default function EventVisitorPage() {
       if (!res.ok) {
         setMessage(data.error ?? uiText(locale, 'registerFailed'));
         return;
+      }
+      if (typeof data.memberId === 'string' && data.memberId) {
+        setPortalMemberId(data.memberId);
       }
       setPushEnabled(true);
       setPhase('done');
@@ -1157,7 +1194,10 @@ export default function EventVisitorPage() {
       {fromPortal && (
         <div style={{ marginTop: 10 }}>
           <a
-            href={PORTAL_HOME_URL}
+            href={
+              portalMemberId ? unifiedPortalSessionUrl(portalMemberId) : '#'
+            }
+            onClick={handlePortalReturnClick}
             style={{
               display: 'inline-flex',
               alignItems: 'center',

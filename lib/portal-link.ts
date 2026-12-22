@@ -25,9 +25,9 @@ import { listClaimsByMember } from './event-coupon';
 import { countUnreadNotices } from './portal';
 import { resolveLocale } from './i18n';
 import { eventVisitorUrl } from './app-origin';
+import { PORTAL_LINK_PRODUCT } from './portal-link-shared';
 
-/** 共通ポータル側の製品 ID（本家 PORTAL_PRODUCTS の 'event'） */
-export const PORTAL_LINK_PRODUCT = 'event';
+export { PORTAL_LINK_PRODUCT };
 /** 本家の参加先登録 API */
 export const PORTAL_LINK_API_URL = 'https://push-taro.com/api/portal/link';
 /** このアプリの共有シークレットを入れる環境変数 */

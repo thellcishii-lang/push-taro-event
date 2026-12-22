@@ -33,17 +33,23 @@ vi.mock('@/lib/visitor-session', () => ({
 const fetchState = vi.hoisted(() => ({
   linked: false,
   recoveryId: null as string | null,
+  memberId: 'member-1' as string | null,
 }));
 
 beforeEach(() => {
   fetchState.linked = false;
   fetchState.recoveryId = null;
+  fetchState.memberId = 'member-1';
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: unknown) => {
       const url = String(input);
       const body = url.includes('/api/authenticator/status')
-        ? { linked: fetchState.linked, recoveryId: fetchState.recoveryId }
+        ? {
+            linked: fetchState.linked,
+            recoveryId: fetchState.recoveryId,
+            memberId: fetchState.memberId,
+          }
         : url.includes('/api/authenticator/start')
           ? {
               recoveryId: '8KQ3Z-9W4MD',
@@ -220,6 +226,35 @@ describe('VisitorAuthenticatorLink', () => {
     expect(container.textContent).toContain('復旧ID: 8KQ3Z-9W4MD');
     expect(container.textContent).toContain('復旧IDをコピーして大切に保管してください。これが無いと、復旧出来ません');
     expect(container.textContent).toContain('両方を失くすと引き継げません');
+    await act(async () => root.unmount());
+  });
+
+  it('共通ポータル入口は状態APIの本人キー付き（link_product=event）になる', async () => {
+    const { container, root } = await renderLink('registered');
+    const portalLink = [...container.querySelectorAll('a')].find((a) =>
+      (a.getAttribute('href') || '').includes('push-taro.com/api/portal/session'),
+    );
+    expect(portalLink).toBeTruthy();
+    expect(portalLink?.getAttribute('href')).toContain('link_product=event');
+    expect(portalLink?.getAttribute('href')).toContain('link_key=member-1');
+    expect(portalLink?.textContent).toContain('共通ポータルを開く');
+    await act(async () => root.unmount());
+  });
+
+  it('本人キーが取れない間は素のポータル URL を出さない（別会員を作らない）', async () => {
+    fetchState.memberId = null;
+    const { container, root } = await renderLink('registered');
+    const hrefs = [...container.querySelectorAll('a')].map((a) =>
+      a.getAttribute('href'),
+    );
+    expect(hrefs).not.toContain('https://push-taro.com/portal');
+    expect(
+      hrefs.some((href) => (href || '').includes('push-taro.com/api/portal/session')),
+    ).toBe(false);
+    const portalLink = [...container.querySelectorAll('a')].find(
+      (a) => a.textContent === '共通ポータルを開く',
+    );
+    expect(portalLink?.getAttribute('href')).toBe('#');
     await act(async () => root.unmount());
   });
 });
