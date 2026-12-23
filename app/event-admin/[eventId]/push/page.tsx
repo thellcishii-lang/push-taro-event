@@ -32,6 +32,8 @@ import {
 } from '@/components/AdminBrand';
 import { adminText, uiText } from '@/lib/ui-text';
 import { AdminShell } from '@/components/AdminShell';
+import { AdminPasswordReset } from '@/components/AdminPasswordReset';
+import { useAdminRefresh } from '@/components/useAdminRefresh';
 import { CapWarningBanner } from '@/components/CapWarningBanner';
 import { AdminNav } from '../AdminNav';
 
@@ -227,6 +229,11 @@ export default function EventPushAdminPage() {
     if (user) void loadCampaigns();
   }, [user, loadCampaigns]);
 
+  // 開いたまま配信テストをしても、戻った時点で履歴を最新にする。
+  useAdminRefresh(() => {
+    if (user) void loadCampaigns();
+  });
+
   // サイドバーにイベント名を出すためだけの取得（失敗しても画面は止めない）。
   const loadEventName = useCallback(async () => {
     if (!user) return;
@@ -356,6 +363,7 @@ export default function EventPushAdminPage() {
             </span>
           </button>
           {message && <p style={{ color: '#b91c1c', marginTop: 12, fontSize: 14 }}>{message}</p>}
+          <AdminPasswordReset locale={locale} email={email} />
         </section>
       </main>
     );

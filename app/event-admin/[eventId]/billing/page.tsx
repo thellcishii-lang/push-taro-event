@@ -39,6 +39,7 @@ import {
 } from '@/components/AdminBrand';
 import { adminText, uiText, type AdminTextKey } from '@/lib/ui-text';
 import { AdminShell } from '@/components/AdminShell';
+import { AdminPasswordReset } from '@/components/AdminPasswordReset';
 import { CapWarningBanner } from '@/components/CapWarningBanner';
 import { AdminNav } from '../AdminNav';
 
@@ -509,6 +510,7 @@ export default function EventBillingAdminPage() {
             </span>
           </button>
           {message && <p style={{ color: '#b91c1c', marginTop: 12, fontSize: 14 }}>{message}</p>}
+          <AdminPasswordReset locale={locale} email={email} />
         </section>
       </main>
     );

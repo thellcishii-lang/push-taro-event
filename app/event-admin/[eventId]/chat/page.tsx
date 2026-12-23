@@ -46,6 +46,7 @@ import { OperatorChatPushButton } from '@/components/OperatorChatPushButton';
 import { ChatIconPicker } from '@/components/ChatIconPicker';
 import { isChatIconImageUrl } from '@/lib/chat-hub';
 import { AdminShell } from '@/components/AdminShell';
+import { AdminPasswordReset } from '@/components/AdminPasswordReset';
 import { CapWarningBanner } from '@/components/CapWarningBanner';
 import { AdminNav } from '../AdminNav';
 import {
@@ -548,6 +549,7 @@ export default function EventChatAdminPage() {
               {loginMessage}
             </p>
           )}
+          <AdminPasswordReset locale={locale} email={email} />
         </section>
       </main>
     );
