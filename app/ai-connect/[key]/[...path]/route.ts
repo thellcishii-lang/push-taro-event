@@ -66,6 +66,8 @@ function isPrefetch(request: Request): boolean {
  *         /summary → /api/ai/v1/events/{eventId}（現状まとめ）
  * 出店者: /me → /api/ai/v1/me、/me/profile → /api/ai/v1/me/profile、
  *         /profile → /api/ai/v1/me/profile
+ *         /setup-status → /api/ai/v1/me/setup-status（最初の一手）
+ *         /summary → /api/ai/v1/me（所属まとめ）
  * 遡行・空・不正なセグメントは null。
  */
 export function aiConnectInternalPath(input: {
@@ -101,9 +103,11 @@ export function aiConnectInternalPath(input: {
     return `${base}/${encoded.join('/')}`;
   }
   const rest = segments[0] === 'me' ? encoded.slice(1) : encoded;
-  return rest.length === 0
-    ? '/api/ai/v1/me'
-    : `/api/ai/v1/me/${rest.join('/')}`;
+  if (rest.length === 0) return '/api/ai/v1/me';
+  // 主催者側と同じ最初の一手・まとめの名前でも叩けるようにする
+  // （AI が /setup-status から入る習慣で404にならないため）。
+  if (rest.length === 1 && rest[0] === 'summary') return '/api/ai/v1/me';
+  return `/api/ai/v1/me/${rest.join('/')}`;
 }
 
 async function handle(

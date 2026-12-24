@@ -19,6 +19,6 @@ export async function GET(request: Request) {
       name: exhibitor.name,
     },
     // このキーでできること（自分のレコードだけ）。
-    scope: ['profile', 'coupons', 'images'],
+    scope: ['setup-status', 'profile', 'coupons', 'images'],
   });
 }

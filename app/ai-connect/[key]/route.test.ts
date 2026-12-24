@@ -62,6 +62,14 @@ beforeEach(() => {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string) => {
+      if (String(url).includes('/me/setup-status')) {
+        return Response.json({
+          event: { name: 'テストイベント' },
+          exhibitor: { name: 'テスト商店' },
+          summary: 'セットアップは必須3項目中1項目まで進んでいます。',
+          next: { label: 'アイコン画像' },
+        });
+      }
       if (String(url).includes('/setup-status')) {
         return Response.json({
           event: { name: 'テストイベント', status: 'draft' },
@@ -108,7 +116,7 @@ describe('GET /ai-connect/[key]', () => {
     expect(mocks.openAiConnectLink).toHaveBeenCalledWith(TOKEN);
   });
 
-  it('出店者: 本文頭に所属、最初の一手は /me、ガイドは自分専用', async () => {
+  it('出店者: 本文頭に所属とセットアップ状況、最初の一手は /setup-status、ガイドは自分専用', async () => {
     mocks.openAiConnectLink.mockResolvedValue({
       kind: 'exhibitor',
       eventId: 'event-1',
@@ -124,9 +132,12 @@ describe('GET /ai-connect/[key]', () => {
     expect(res.status).toBe(200);
     expect(body.startsWith('接続できています。')).toBe(true);
     expect(body).toContain('出店者「テスト商店」として接続しています');
+    expect(body).toContain('必須3項目中1項目');
+    expect(body).toContain('次に進める項目: アイコン画像');
     expect(body).toContain('https://example.com/api/ai/guide');
     expect(body).toContain(`- APIベースURL: ${connectUrl}`);
-    expect(body).toContain(`GET ${connectUrl}/me`);
+    expect(body).toContain(`GET ${connectUrl}/setup-status`);
+    expect(body).toContain(`${connectUrl}/summary`);
     expect(body).toContain(
       `https://example.com/api/ai/v1/me に認証ヘッダー X-AI-Key: ${EXHIBITOR_KEY}`,
     );

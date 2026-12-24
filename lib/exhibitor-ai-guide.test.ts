@@ -11,6 +11,7 @@ import {
 describe('buildExhibitorAiGuide', () => {
   it('全エンドポイントと確認カードの規則を含む', () => {
     const guide = buildExhibitorAiGuide('https://example.com/');
+    expect(guide).toContain('GET https://example.com/api/ai/v1/me/setup-status');
     expect(guide).toContain('GET https://example.com/api/ai/v1/me');
     expect(guide).toContain('POST https://example.com/api/ai/v1/me/images');
     expect(guide).toContain('PATCH https://example.com/api/ai/v1/me/profile');
@@ -62,7 +63,7 @@ describe('連携URL本文（DX形）', () => {
     expect(guide).toContain('最初に開いてから30分以内なら何度でも開けます');
   });
 
-  it('接続・現在の状態が頭で、ベースURLは連携URL自体、最初の一手は /me', () => {
+  it('接続・現在の状態が頭で、ベースURLは連携URL自体、最初の一手は /setup-status', () => {
     const connectUrl = 'https://example.com/ai-connect/token123';
     const page = buildExhibitorAiConnectionMessage({
       origin: 'https://example.com/',
@@ -75,7 +76,8 @@ describe('連携URL本文（DX形）', () => {
     expect(page).toContain('現在の状態:');
     expect(page).toContain('https://example.com/api/ai/guide');
     expect(page).toContain(`- APIベースURL: ${connectUrl}`);
-    expect(page).toContain(`GET ${connectUrl}/me`);
+    expect(page).toContain(`GET ${connectUrl}/setup-status`);
+    expect(page).toContain(`${connectUrl}/summary`);
     expect(page).toContain(
       'https://example.com/api/ai/v1/me に認証ヘッダー X-AI-Key: pte_event-1.key12345.secret-secret-secret',
     );

@@ -126,7 +126,7 @@ async function fetchExhibitorState(input: {
 }): Promise<string[]> {
   try {
     const res = await fetch(
-      `${input.origin.replace(/\/+$/, '')}/api/ai/v1/me`,
+      `${input.origin.replace(/\/+$/, '')}/api/ai/v1/me/setup-status`,
       {
         headers: { 'x-ai-key': input.key, accept: 'application/json' },
         signal: AbortSignal.timeout(5000),
@@ -136,6 +136,8 @@ async function fetchExhibitorState(input: {
     const data = (await res.json()) as {
       event?: { name?: unknown };
       exhibitor?: { name?: unknown };
+      summary?: unknown;
+      next?: { label?: unknown } | null;
     };
     const lines: string[] = [];
     if (typeof data.exhibitor?.name === 'string' && data.exhibitor.name) {
@@ -143,6 +145,12 @@ async function fetchExhibitorState(input: {
     }
     if (typeof data.event?.name === 'string' && data.event.name) {
       lines.push(`イベント「${data.event.name}」（イベントID: ${input.eventId}）`);
+    }
+    if (typeof data.summary === 'string' && data.summary) {
+      lines.push(data.summary);
+    }
+    if (typeof data.next?.label === 'string' && data.next.label) {
+      lines.push(`次に進める項目: ${data.next.label}`);
     }
     if (lines.length > 0) return lines;
     throw new Error('me response empty');
@@ -222,7 +230,7 @@ export async function GET(
       // 本文表示猶予（最初に開いてから30分）を過ぎた後は、キー入りの
       // 本文は出さない。ベースURLでの接続は失効まで使えることと、
       // 最初の一手・ガイドURLだけを伝える。
-      const firstPath = opened.kind === 'organizer' ? '/setup-status' : '/me';
+      const firstPath = '/setup-status';
       const guideUrl =
         opened.kind === 'organizer'
           ? `${origin.replace(/\/+$/, '')}/ai-edit-guide`
