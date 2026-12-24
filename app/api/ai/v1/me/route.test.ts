@@ -58,6 +58,6 @@ describe('GET /api/ai/v1/me', () => {
     const body = await res.json();
     expect(body.event).toEqual({ id: 'event-1', name: 'テスト展示会' });
     expect(body.exhibitor).toEqual({ id: 'exhibitor-1', name: '株式会社アルファ' });
-    expect(body.scope).toEqual(['profile', 'coupons', 'images']);
+    expect(body.scope).toEqual(['setup-status', 'profile', 'coupons', 'images']);
   });
 });

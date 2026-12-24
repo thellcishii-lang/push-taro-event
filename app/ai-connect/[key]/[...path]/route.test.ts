@@ -106,6 +106,28 @@ describe('aiConnectInternalPath', () => {
         path: ['profile'],
       }),
     ).toBe('/api/ai/v1/me/profile');
+    // 主催者側と同じ最初の一手・まとめの名前でも叩ける
+    expect(
+      aiConnectInternalPath({
+        kind: 'exhibitor',
+        eventId: 'e',
+        path: ['setup-status'],
+      }),
+    ).toBe('/api/ai/v1/me/setup-status');
+    expect(
+      aiConnectInternalPath({
+        kind: 'exhibitor',
+        eventId: 'e',
+        path: ['summary'],
+      }),
+    ).toBe('/api/ai/v1/me');
+    expect(
+      aiConnectInternalPath({
+        kind: 'exhibitor',
+        eventId: 'e',
+        path: ['me', 'summary'],
+      }),
+    ).toBe('/api/ai/v1/me');
   });
 
   it('遡行・空セグメントは弾く', () => {
