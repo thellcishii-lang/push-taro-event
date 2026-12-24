@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // components/ExhibitorAiKeySection.test.tsx
-// 自分専用AIキーの発行エリア: 発行すると接続メッセージ（ガイドURL＋
-// キー入り）がその場で1回だけ出て、キー一覧に反映されること、
+// 自分専用AIキーの発行エリア: 発行すると接続URLと接続メッセージ
+// （予備）がその場で1回だけ出て、キー一覧に反映されること、
 // 失効ボタンで失効APIが呼ばれることを守る。
 import { describe, it, vi, beforeEach, expect } from 'vitest';
 import React, { act } from 'react';
@@ -82,7 +82,7 @@ describe('ExhibitorAiKeySection', () => {
     await act(async () => root.unmount());
   });
 
-  it('発行すると接続メッセージが出て、一覧に有効なキーが並ぶ', async () => {
+  it('発行すると接続URLと接続メッセージが出て、一覧に有効なキーが並ぶ', async () => {
     const { container, root } = await renderSection();
     const issueButton = [...container.querySelectorAll('button')].find(
       (b) => b.textContent === 'キーを発行する',
@@ -94,6 +94,10 @@ describe('ExhibitorAiKeySection', () => {
     await act(async () => {
       await new Promise((r) => setTimeout(r, 0));
     });
+    expect(container.textContent).toContain(
+      '/ai-connect/pte_event-1.key12345.secret-secret-secret',
+    );
+    expect(container.textContent).toContain('接続URLをコピー');
     const textarea = container.querySelector('textarea');
     expect(textarea?.value).toContain('/api/ai/guide');
     expect(textarea?.value).toContain(

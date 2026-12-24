@@ -4,8 +4,9 @@
 // イベント設定の「AI設定」エリア（初詣ベース移植 E5）。
 // 主催者が AI編集キーを発行・失効し、接続ガイドの URL を確認し、
 // AI が行った編集の履歴を見るための画面部品。
-// キーの平文は発行直後だけ、接続メッセージとして表示する
-// （再表示はできない）。
+// キーの平文は発行直後だけ、接続URL（/ai-connect/{key}。開くと説明・
+// ベースURL・キーが全て入っている）として表示する（再表示はできない）。
+// 従来の接続メッセージは、URLを開けないAI向けの予備として下に残す。
 import { useCallback, useEffect, useState } from 'react';
 import type { Locale } from '@/lib/i18n';
 import { adminText } from '@/lib/ui-text';
@@ -16,7 +17,10 @@ import {
   adminButtonContentStyle,
   adminErrorTextStyle,
 } from '@/components/AdminBrand';
-import { buildAiEditConnectionMessage } from '@/lib/event-ai-edit-guide';
+import {
+  buildAiConnectUrl,
+  buildAiEditConnectionMessage,
+} from '@/lib/event-ai-edit-guide';
 
 const VIOLET = '#6D28D9';
 
@@ -128,6 +132,7 @@ export function AiEditSection({
   const [label, setLabel] = useState('');
   const [issuedKey, setIssuedKey] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [copiedUrl, setCopiedUrl] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -195,6 +200,18 @@ export function AiEditSection({
     eventId,
     key: issuedKey,
   });
+  // 主催者がコピーして自分の AI に渡すだけの「接続URL」1つ。
+  const connectUrl = issuedKey ? buildAiConnectUrl(origin, issuedKey) : '';
+
+  const handleCopyUrl = async () => {
+    try {
+      await navigator.clipboard.writeText(connectUrl);
+      setCopiedUrl(true);
+      window.setTimeout(() => setCopiedUrl(false), 2000);
+    } catch {
+      // コピーできない環境では表示から手動でコピーしてもらう
+    }
+  };
 
   const handleCopyMessage = async () => {
     try {
@@ -264,6 +281,44 @@ export function AiEditSection({
         >
           <p style={{ fontSize: 12.5, color: '#92400e', marginTop: 0 }}>
             {adminText(locale, 'aiEditIssuedNote')}
+          </p>
+          <p style={{ fontSize: 13, fontWeight: 700, margin: '0 0 6px' }}>
+            {adminText(locale, 'aiEditConnectUrlLabel')}
+          </p>
+          <pre
+            style={{
+              display: 'block',
+              fontSize: 13,
+              fontWeight: 600,
+              whiteSpace: 'pre-wrap',
+              wordBreak: 'break-all',
+              backgroundColor: '#ffffff',
+              border: '1px solid #e2e8f0',
+              borderRadius: 8,
+              padding: '10px 12px',
+              margin: 0,
+            }}
+          >
+            {connectUrl}
+          </pre>
+          <button
+            onClick={() => void handleCopyUrl()}
+            style={{
+              ...primaryButtonStyle,
+              display: 'block',
+              width: '100%',
+              marginTop: 10,
+            }}
+          >
+            {copiedUrl
+              ? adminText(locale, 'aiEditCopied')
+              : adminText(locale, 'aiEditCopyUrlButton')}
+          </button>
+          <p style={{ fontSize: 12.5, color: '#92400e', margin: '10px 0 0' }}>
+            {adminText(locale, 'aiEditConnectUrlNote')}
+          </p>
+          <p style={{ fontSize: 12.5, color: '#64748b', margin: '16px 0 6px' }}>
+            {adminText(locale, 'aiEditConnectMessageFallbackNote')}
           </p>
           <pre
             style={{

@@ -5,15 +5,23 @@
 // - レート制限（分・日ウィンドウ、再試行秒数）
 // - イベント設定・チャット設定の差分要約（確認カードと履歴の文面）
 import { createHash } from 'node:crypto';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('./firebase-admin', () => ({ db: {} }));
+const mocks = vi.hoisted(() => ({
+  collectionGroup: vi.fn(),
+}));
+
+vi.mock('./firebase-admin', () => ({
+  db: { collectionGroup: mocks.collectionGroup },
+}));
 
 import {
   AI_EDIT_RATE_LIMIT_PER_DAY,
   AI_EDIT_RATE_LIMIT_PER_MINUTE,
   aiEditJstDayKey,
+  aiEditKeyLookupHash,
   aiEditSecretMatches,
+  findAiEditKey,
   emptyAiEditQuotaState,
   evaluateAiEditQuota,
   normalizeAiEditKeyLabel,
@@ -253,5 +261,96 @@ describe('summarizeChatSettingsDiff', () => {
     expect(lines).toContain('主催者のひとことを「受付はこちら」に変更しました');
     expect(lines).toContain('主催者のチャットアイコンを変更しました');
     expect(summarizeChatSettingsDiff(before, { ...before })).toEqual([]);
+  });
+});
+
+describe('findAiEditKey（接続URL用のキー単体逆引き）', () => {
+  const KEY = `pta_key12345.${SECRET}`;
+
+  function mockDocs(
+    docs: Array<{ id: string; eventId: string; data: Record<string, unknown> }>,
+  ) {
+    const where = vi.fn().mockReturnValue({
+      get: vi.fn().mockResolvedValue({
+        docs: docs.map((doc) => ({
+          id: doc.id,
+          data: () => doc.data,
+          ref: { parent: { parent: { id: doc.eventId } } },
+        })),
+      }),
+    });
+    mocks.collectionGroup.mockReturnValue({ where });
+    return where;
+  }
+
+  beforeEach(() => {
+    mocks.collectionGroup.mockReset();
+  });
+
+  it('検索用ハッシュはキー全文の SHA-256', () => {
+    expect(aiEditKeyLookupHash(KEY)).toBe(
+      createHash('sha256').update(KEY, 'utf8').digest('hex'),
+    );
+  });
+
+  it('有効なキーは所属イベントを返す（検索用ハッシュで絞る）', async () => {
+    const where = mockDocs([
+      {
+        id: 'key12345',
+        eventId: 'event-1',
+        data: { hash: HASH, label: '自宅のClaude', revokedAt: null },
+      },
+    ]);
+    await expect(findAiEditKey(KEY)).resolves.toEqual({
+      eventId: 'event-1',
+      keyId: 'key12345',
+      label: '自宅のClaude',
+    });
+    expect(mocks.collectionGroup).toHaveBeenCalledWith('aiEditKeys');
+    expect(where).toHaveBeenCalledWith(
+      'keyLookupHash',
+      '==',
+      aiEditKeyLookupHash(KEY),
+    );
+  });
+
+  it('失効済み・期限切れ・secret不一致・旧キー（候補なし）は null', async () => {
+    mockDocs([
+      {
+        id: 'key12345',
+        eventId: 'event-1',
+        data: { hash: HASH, revokedAt: '2026-12-24T00:00:00.000Z' },
+      },
+    ]);
+    await expect(findAiEditKey(KEY)).resolves.toBeNull();
+
+    mockDocs([
+      {
+        id: 'key12345',
+        eventId: 'event-1',
+        data: { hash: HASH, revokedAt: null, expiresAt: '2000-01-01T00:00:00.000Z' },
+      },
+    ]);
+    await expect(findAiEditKey(KEY)).resolves.toBeNull();
+
+    mockDocs([
+      {
+        id: 'key12345',
+        eventId: 'event-1',
+        data: { hash: '0'.repeat(64), revokedAt: null },
+      },
+    ]);
+    await expect(findAiEditKey(KEY)).resolves.toBeNull();
+
+    // keyLookupHash を持たない既存キーは候補に上がらない（再発行が必要）
+    mockDocs([]);
+    await expect(findAiEditKey(KEY)).resolves.toBeNull();
+  });
+
+  it('形の違うキー・他種キーは検索せず null', async () => {
+    await expect(findAiEditKey('pte_event-1.key12345.' + SECRET)).resolves.toBeNull();
+    await expect(findAiEditKey('')).resolves.toBeNull();
+    await expect(findAiEditKey(null)).resolves.toBeNull();
+    expect(mocks.collectionGroup).not.toHaveBeenCalled();
   });
 });
