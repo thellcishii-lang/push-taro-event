@@ -10,6 +10,7 @@ import { listInfoPdfs } from '@/lib/event-info';
 import { listCampaigns } from '@/lib/event-push';
 import { findOrganizerByOwnerUid } from '@/lib/organizers';
 import { deriveSetupStatus } from '@/lib/event-setup-status';
+import { resolvePublicOrigin } from '@/lib/app-origin';
 
 export const dynamic = 'force-dynamic';
 
@@ -31,7 +32,8 @@ export async function GET(
       findOrganizerByOwnerUid(event.ownerUid),
     ]);
 
-  const origin = new URL(request.url).origin;
+  // 応答内のURL（管理画面リンク等）に内部ホスト（0.0.0.0:8080）を漏らさない。
+  const origin = resolvePublicOrigin(request);
   const status = deriveSetupStatus(
     event,
     {

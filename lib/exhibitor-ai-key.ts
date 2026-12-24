@@ -26,7 +26,10 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { FieldValue } from 'firebase-admin/firestore';
 import { db } from './firebase-admin';
-import { createAiConnectLink } from './ai-connect-link';
+import {
+  clearAiConnectLinksForKey,
+  createAiConnectLink,
+} from './ai-connect-link';
 import {
   evaluateChatPostQuota,
   readChatRateState,
@@ -118,9 +121,8 @@ export function exhibitorAiSecretMatches(
 }
 
 /**
- * 自分専用キーを発行する。あわせて1回限り・24時間のAI連携URL
- * トークンを作る（lib/ai-connect-link.ts）。画面へは連携URLと、
- * URLを開けないAIへ貼る接続メッセージ用のキー平文を発行直後だけ出す。
+ * 自分専用キーを発行する。あわせてAI連携URLトークンを作る
+ * （lib/ai-connect-link.ts）。画面へは連携URLだけを発行直後だけ出す。
  */
 export async function issueExhibitorAiKey(
   eventId: string,
@@ -209,6 +211,8 @@ export async function revokeExhibitorAiKey(
   if (snap.data()?.exhibitorId !== exhibitorId) return false;
   if (snap.data()?.revokedAt) return true;
   await ref.update({ revokedAt: FieldValue.serverTimestamp() });
+  // 連携URL（APIベースURL）も即停止し、暗号化キーも消す。
+  await clearAiConnectLinksForKey(keyId).catch(() => undefined);
   return true;
 }
 

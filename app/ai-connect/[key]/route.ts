@@ -1,176 +1,271 @@
 // app/ai-connect/[key]/route.ts
-// AI連携URL（/ai-connect/{token}）。キー発行時に画面へ出るURLで、
-// 主催者（出店者も同じ）はこれをコピーして自分の AI に渡す。
-// AI が開くと、説明・実イベントID入りのベースURL・キー・最初の一手が
-// 返る。text/plain ではガイド全文入り、HTMLを求める取得
-// （Accept: text/html）ではガイド全文を載せない軽いHTMLを返す
-// （大きな平文本文を取得側が読み切れず失敗する形を避ける。
-// ガイドは公開URLで案内し、そちらは再取得できる）。
-// URLを開けないAI向けには、画面側に接続メッセージの予備表示がある。
+// AI連携URL（/ai-connect/{token}）。DX-taro と同じ入口の形
+// （2026-12-24 町おこし #100〜#102 で Dola 接続確認済み）:
+// このURL自体が API ベースURLで、続きにパス（/setup-status 等）を
+// 付けて叩く（中継は app/ai-connect/[key]/[...path]/route.ts、
+// 認証ヘッダー不要）。ページ本文は最初に開いてから30分以内なら
+// 何度でも開け、30分を過ぎると本文は表示されなくなるが、ベースURL
+// での接続はキーが失効するまで使える。発行から24時間以内に一度も
+// 開かれなければ期限切れ。
 //
-// 1回限り・24時間（2026-12-24 石井さん）:
-// - URL内の値はキーそのものではなく別トークン（ptl_ 形、
-//   lib/ai-connect-link.ts）。最初に成功した開封で消費され、
-//   発行から24時間で期限切れになる。開封済み・期限切れ・
-//   キー失効済みは、理由を区別せず同じ404の平文だけを返す
-//   （イベントやキーの存在を漏らさない。提示された値も映さない）。
-// - HEAD とプリフェッチ・プレビュー（Sec-Purpose / Purpose 等）では消費しない。
-//   リンクプレビューや先読みで開封されてしまうのを防ぐ。
-// - キー入りURLの旧形（pta_ / pte_）は開けない。
+// セキュリティ:
+// - 認証はURL内のトークンそのもの。サーバー側で保存済みハッシュと
+//   照合し、キー平文は本文表示猶予内の応答と内部中継でのみ使う。
+// - 無効・未開封のまま24時間経過・失効済みは、理由を区別せず同じ
+//   404 の平文だけを返す（提示されたトークンも本文に映さない）。
+// - HEAD とプリフェッチ目的の GET では404にせず、開いた時刻も
+//   記録しない（リンク確認で猶予を消費させない）。
 // - noindex / nofollow、Cache-Control: no-store、Referrer-Policy:
-//   no-referrer で、検索・キャッシュ・参照元に残さない。
-// - 開封だけではレート制限を消費せず、最終利用時刻も更新しない
-//   （説明を読む行為はAPI利用ではない）。
-import { consumeAiConnectLink } from '@/lib/ai-connect-link';
+//   no-referrer で、検索・キャッシュ・参照元にトークンを残さない。
+// - 成功応答は Accept で出し分ける: text/html を求める取得系には
+//   同じ本文を最小 HTML の <pre> で包んで返し、それ以外は text/plain。
 import {
-  buildAiConnectPage,
-  buildAiConnectSummary,
+  openAiConnectLink,
+  parseAiConnectToken,
+} from '@/lib/ai-connect-link';
+import {
+  buildAiConnectUrl,
+  buildAiEditConnectionMessage,
+  wrapAiConnectPageHtml,
 } from '@/lib/event-ai-edit-guide';
-import {
-  buildExhibitorAiConnectPage,
-  buildExhibitorAiConnectSummary,
-} from '@/lib/exhibitor-ai-guide';
-import { resolveAppOrigin } from '@/lib/app-origin';
+import { buildExhibitorAiConnectionMessage } from '@/lib/exhibitor-ai-guide';
+import { resolveInternalOrigin, resolvePublicOrigin } from '@/lib/app-origin';
 
 export const dynamic = 'force-dynamic';
 
-const BASE_HEADERS = {
+const HEADERS = {
+  'Content-Type': 'text/plain; charset=utf-8',
   'Cache-Control': 'no-store',
   'X-Robots-Tag': 'noindex, nofollow',
   'Referrer-Policy': 'no-referrer',
   'X-Content-Type-Options': 'nosniff',
-  Vary: 'Accept',
 } as const;
 
 const NOT_FOUND_BODY = [
   'この連携URLは使えません。',
-  '一度開かれているか、発行から24時間を過ぎているか、キーが失効している可能性があります。',
-  '発行した人に、新しいAI連携URLを発行して渡し直してもらってください。',
+  '発行から24時間が過ぎたか、キーが失効している可能性があります。',
+  '発行した人に、新しい連携URLを発行して、渡し直してもらってください。',
   '',
 ].join('\n');
 
 function plain(body: string, status: number): Response {
+  return new Response(body, { status, headers: HEADERS });
+}
+
+function page(request: Request, body: string): Response {
+  const accept = (request.headers.get('accept') ?? '').toLowerCase();
+  if (accept.includes('text/html')) {
+    return new Response(wrapAiConnectPageHtml(body), {
+      status: 200,
+      headers: {
+        ...HEADERS,
+        'Content-Type': 'text/html; charset=utf-8',
+        Vary: 'Accept',
+      },
+    });
+  }
   return new Response(body, {
-    status,
-    headers: { ...BASE_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' },
+    status: 200,
+    headers: { ...HEADERS, Vary: 'Accept' },
   });
 }
 
-function escapeHtml(text: string): string {
-  return text
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;');
+function readToken(raw: string): string {
+  try {
+    return decodeURIComponent(raw ?? '').trim();
+  } catch {
+    return '';
+  }
 }
 
 /**
- * HTMLを求める取得向けの軽い応答。本文は接続情報だけの平文を
- * <pre> に入れた最小のHTMLで、抽出側がそのまま読める形にする。
- * noindex / no-store / no-referrer は平文応答と同じ。
+ * 現在の状態（セットアップ状況の要約）を本文の頭に入れるための取得。
+ * 続きのパスを叩けない AI でも、開くだけで現状が分かる形にする
+ * （DX-taro の教訓、2026-12-24）。取得に失敗しても本文は返す。
  */
-function htmlPage(text: string): Response {
-  const body = [
-    '<!doctype html>',
-    '<html lang="ja">',
-    '<head>',
-    '<meta charset="utf-8">',
-    '<meta name="robots" content="noindex, nofollow">',
-    '<meta name="referrer" content="no-referrer">',
-    '<title>Push-taro EVENT AI接続</title>',
-    '</head>',
-    '<body>',
-    `<pre>${escapeHtml(text)}</pre>`,
-    '</body>',
-    '</html>',
-    '',
-  ].join('\n');
-  return new Response(body, {
-    status: 200,
-    headers: { ...BASE_HEADERS, 'Content-Type': 'text/html; charset=utf-8' },
-  });
+async function fetchCurrentState(input: {
+  origin: string;
+  eventId: string;
+  key: string;
+}): Promise<string[]> {
+  try {
+    const res = await fetch(
+      `${input.origin.replace(/\/+$/, '')}/api/ai/v1/events/${encodeURIComponent(input.eventId)}/setup-status`,
+      {
+        headers: { 'x-ai-key': input.key, accept: 'application/json' },
+        signal: AbortSignal.timeout(5000),
+      },
+    );
+    if (!res.ok) return [];
+    const data = (await res.json()) as {
+      event?: { name?: unknown; status?: unknown };
+      summary?: unknown;
+      next?: { label?: unknown } | null;
+    };
+    const lines: string[] = [];
+    if (typeof data.event?.name === 'string' && data.event.name) {
+      lines.push(`イベント「${data.event.name}」`);
+    }
+    if (typeof data.summary === 'string' && data.summary) {
+      lines.push(data.summary);
+    }
+    if (typeof data.next?.label === 'string' && data.next.label) {
+      lines.push(`次に進める項目: ${data.next.label}`);
+    }
+    return lines;
+  } catch {
+    return [];
+  }
 }
 
-/** Accept が HTML を求めているか（ブラウザ・HTML抽出型の取得）。 */
-function wantsHtml(request: Request): boolean {
-  const accept = request.headers.get('accept') ?? '';
-  return /(^|,)\s*text\/html\s*(;|,|$)/i.test(accept);
+/** 出店者の現在の状態（所属）を本文の頭に入れるための取得。 */
+async function fetchExhibitorState(input: {
+  origin: string;
+  eventId: string;
+  key: string;
+}): Promise<string[]> {
+  try {
+    const res = await fetch(
+      `${input.origin.replace(/\/+$/, '')}/api/ai/v1/me`,
+      {
+        headers: { 'x-ai-key': input.key, accept: 'application/json' },
+        signal: AbortSignal.timeout(5000),
+      },
+    );
+    if (!res.ok) throw new Error('me fetch failed');
+    const data = (await res.json()) as {
+      event?: { name?: unknown };
+      exhibitor?: { name?: unknown };
+    };
+    const lines: string[] = [];
+    if (typeof data.exhibitor?.name === 'string' && data.exhibitor.name) {
+      lines.push(`出店者「${data.exhibitor.name}」として接続しています`);
+    }
+    if (typeof data.event?.name === 'string' && data.event.name) {
+      lines.push(`イベント「${data.event.name}」（イベントID: ${input.eventId}）`);
+    }
+    if (lines.length > 0) return lines;
+    throw new Error('me response empty');
+  } catch {
+    return [`出店者として接続しています（イベントID: ${input.eventId}）`];
+  }
 }
 
-/** プリフェッチ・プリレンダーの先読みかどうか（消費してはいけない）。 */
-function isPrefetchRequest(request: Request): boolean {
-  const values = [
-    request.headers.get('sec-purpose'),
-    request.headers.get('purpose'),
-    request.headers.get('x-purpose'),
-    request.headers.get('x-moz'),
-  ];
-  return values.some(
-    (value) =>
-      typeof value === 'string' &&
-      /prefetch|prerender|preview/i.test(value),
+function isPrefetch(request: Request): boolean {
+  const purpose = [
+    request.headers.get('sec-purpose') ?? '',
+    request.headers.get('purpose') ?? '',
+    request.headers.get('x-purpose') ?? '',
+    request.headers.get('x-moz') ?? '',
+  ]
+    .join(' ')
+    .toLowerCase();
+  return (
+    purpose.includes('prefetch') ||
+    purpose.includes('prerender') ||
+    purpose.includes('preview')
   );
+}
+
+/**
+ * HEAD では404にしない（リンク確認系に「link dead」と言わせない）。
+ * 本文は返さず、開いた時刻も記録しない。
+ */
+export async function HEAD(
+  _request: Request,
+  _context: { params: Promise<{ key: string }> },
+) {
+  return new Response(null, { status: 200, headers: HEADERS });
 }
 
 export async function GET(
   request: Request,
   { params }: { params: Promise<{ key: string }> },
 ) {
-  // 先読みでは開封しない（同じ404を返し、本当の開封を残す）。
-  if (isPrefetchRequest(request)) {
-    return plain(NOT_FOUND_BODY, 404);
-  }
   const { key: rawToken } = await params;
-  let token = '';
-  try {
-    token = decodeURIComponent(rawToken ?? '').trim();
-  } catch {
-    token = '';
-  }
-  // トークンの形から外れるものは照合せず同じ404に倒す
-  // （発行トークンは ptl_ 形。空白や長すぎる値はトークンではない）。
-  if (
-    !token ||
-    token.length > 200 ||
-    /\s/.test(token) ||
-    !token.startsWith('ptl_')
-  ) {
+  const token = readToken(rawToken);
+  if (!parseAiConnectToken(token)) {
     return plain(NOT_FOUND_BODY, 404);
   }
-
-  // ベースURLは、AI がこのページを開いたのと同じ origin で組み立てる
-  // （画面でコピーしたURLのホストと一致させる）。
-  let origin = resolveAppOrigin();
-  try {
-    origin = new URL(request.url).origin;
-  } catch {
-    // request.url が読めない場合は公開 origin に倒す
+  // プリフェッチ・プリレンダー目的の取得では404にせず、開いた時刻も
+  // 記録しない（本文は返さない）。
+  if (isPrefetch(request)) {
+    return plain('', 200);
   }
 
+  // 本文・配布用URLには公開 origin だけを使う。request.url の origin は
+  // App Hosting 内部ホスト（0.0.0.0:8080）になることがあり、そのまま
+  // 出すと AI が接続できない（2026-12-24 町おこし実機報告）。
+  const origin = resolvePublicOrigin(request);
+  // 現在の状態の内部取得だけは内部 origin でよい（外部には出ない）。
+  const internalOrigin = resolveInternalOrigin(request);
+  const connectUrl = buildAiConnectUrl(origin, token);
+
   try {
-    const consumed = await consumeAiConnectLink(token);
-    if (!consumed) {
+    const opened = await openAiConnectLink(token);
+    if (!opened) {
       return plain(NOT_FOUND_BODY, 404);
     }
-    // 消費は形式によらずこの1回だけ。404は形式によらず同じ平文。
-    if (consumed.kind === 'organizer') {
-      const input = {
-        origin,
-        eventId: consumed.eventId,
-        key: consumed.key,
-      };
-      return wantsHtml(request)
-        ? htmlPage(buildAiConnectSummary(input))
-        : plain(buildAiConnectPage(input), 200);
+    const currentState =
+      opened.kind === 'organizer'
+        ? await fetchCurrentState({
+            origin: internalOrigin,
+            eventId: opened.eventId,
+            key: opened.key,
+          })
+        : await fetchExhibitorState({
+            origin: internalOrigin,
+            eventId: opened.eventId,
+            key: opened.key,
+          });
+    if (!opened.bodyVisible) {
+      // 本文表示猶予（最初に開いてから30分）を過ぎた後は、キー入りの
+      // 本文は出さない。ベースURLでの接続は失効まで使えることと、
+      // 最初の一手・ガイドURLだけを伝える。
+      const firstPath = opened.kind === 'organizer' ? '/setup-status' : '/me';
+      const guideUrl =
+        opened.kind === 'organizer'
+          ? `${origin.replace(/\/+$/, '')}/ai-edit-guide`
+          : `${origin.replace(/\/+$/, '')}/api/ai/guide`;
+      return page(
+        request,
+        [
+          '接続できています。Push-taro EVENT AI窓口につながりました。',
+          ...(currentState.length > 0
+            ? ['', '現在の状態:', ...currentState.map((line) => `- ${line}`)]
+            : []),
+          '',
+          'この連携URLの本文表示期間（最初に開いてから30分）を過ぎたため、本文は表示されません。',
+          `APIベースURLはこのURLそのものです: ${connectUrl}`,
+          'このベースURLの続きにパスを付けて叩いてください。認証ヘッダーは不要です（URL自体が鍵です）。',
+          `まず GET ${connectUrl}${firstPath} を叩いて接続を確認してください。`,
+          `接続ガイド: ${guideUrl}`,
+          '',
+        ].join('\n'),
+      );
     }
-    const input = {
-      origin,
-      eventId: consumed.eventId,
-      key: consumed.key,
-    };
-    return wantsHtml(request)
-      ? htmlPage(buildExhibitorAiConnectSummary(input))
-      : plain(buildExhibitorAiConnectPage(input), 200);
+    if (opened.kind === 'organizer') {
+      return page(
+        request,
+        buildAiEditConnectionMessage({
+          origin,
+          eventId: opened.eventId,
+          key: opened.key,
+          connectUrl,
+          currentState,
+        }),
+      );
+    }
+    return page(
+      request,
+      buildExhibitorAiConnectionMessage({
+        origin,
+        key: opened.key,
+        eventId: opened.eventId,
+        connectUrl,
+        currentState,
+      }),
+    );
   } catch (error) {
     // トークンはログに残さない。詳細も本文に出さない。
     console.error(
@@ -182,9 +277,4 @@ export async function GET(
       503,
     );
   }
-}
-
-/** HEAD では開封しない（リンク確認・プレビュー対策）。 */
-export async function HEAD() {
-  return plain(NOT_FOUND_BODY, 404);
 }

@@ -76,14 +76,14 @@ describe('POST ai-edit-keys', () => {
     expect(mocks.issueAiEditKey).not.toHaveBeenCalled();
   });
 
-  it('ラベルを整えて発行し、連携URLトークンと実キーを201で一度だけ返す', async () => {
+  it('ラベルを整えて発行し、連携URLトークンだけを201で一度だけ返す', async () => {
     const res = await POST(postRequest({ label: '  自分のAI  ' }), params);
     expect(res.status).toBe(201);
     const body = await res.json();
     expect(body.ok).toBe(true);
     expect(body.connectToken).toBe('ptl_token12345.secret-secret-secret');
-    // 接続メッセージ（URLを開けないAIへの予備）用に実キーも一度だけ返す
-    expect(body.key).toBe('pta_key12345.secret-secret-secret');
+    // 画面はURLだけ表示のため、キー平文は返さない
+    expect(body).not.toHaveProperty('key');
     expect(body.summary).toEqual(summary());
     expect(mocks.issueAiEditKey).toHaveBeenCalledWith(EVENT_ID, '自分のAI');
   });
