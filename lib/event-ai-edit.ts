@@ -17,8 +17,14 @@
 //   自動返信だけは、既存のチャット用キーと AI編集キーの両方を受け
 //   付ける（lib/event-auth.ts の requireOrganizerAiKey）。
 // - キーの保存は SHA-256 ハッシュのみ（平文は発行時に1回だけ表示）。
-//   keyId でドキュメントを直接引くため、コレクショングループ検索や
-//   追加インデックスは不要（EVENT の既存キーと同じ作法）。
+//   通常の照合は keyId でドキュメントを直接引く。あわせて、接続URL
+//   （/ai-connect/{key}）でキー単体から所属イベントを引くための
+//   検索用ハッシュ keyLookupHash（キー全文の SHA-256）も保存し、
+//   コレクショングループ検索で候補を絞ってから secret を本照合する
+//   （初詣・町おこしと同じ形。firestore.indexes.json の
+//   aiEditKeys/keyLookupHash の COLLECTION_GROUP 索引が必要）。
+//   keyLookupHash を持たない既存キーは接続URLでは引けない
+//   （API 照合は従来どおり使える。接続URLを使うには再発行が必要）。
 // - キー単位のレート制限（1分60回・1日2,000回。初詣 v1 の提案値）。
 //   カウンタは aiEditRateLimits に持つ。
 // - AI が行った変更はすべて aiEditLogs に記録し、管理画面で見られる。
@@ -69,6 +75,15 @@ export interface AiEditLogEntry {
 
 function hashSecret(secret: string): string {
   return createHash('sha256').update(secret).digest('hex');
+}
+
+/**
+ * キー単体から所属イベントを引くための検索用ハッシュ（純粋関数）。
+ * キー全文の SHA-256 で、平文は保存しない。候補を1件に絞るための
+ * 索引であり、本照合は secret のハッシュ（hash）が担う。
+ */
+export function aiEditKeyLookupHash(key: string): string {
+  return createHash('sha256').update(key, 'utf8').digest('hex');
 }
 
 function toIso(value: unknown): string {
@@ -382,16 +397,20 @@ export async function issueAiEditKey(
 ): Promise<{ key: string; summary: AiEditKeySummary }> {
   const ref = keysRef(eventId).doc();
   const secret = randomBytes(24).toString('base64url');
+  const key = `pta_${ref.id}.${secret}`;
   await ref.set({
     label,
     hash: hashSecret(secret),
+    // キー単体から所属イベントを引くための検索用ハッシュ（接続URL用）。
+    // これが無い既存キーは接続URLでは引けない（再発行が必要）。
+    keyLookupHash: aiEditKeyLookupHash(key),
     createdAt: FieldValue.serverTimestamp(),
     lastUsedAt: null,
     revokedAt: null,
   });
   const snap = await ref.get();
   return {
-    key: `pta_${ref.id}.${secret}`,
+    key,
     summary: {
       id: ref.id,
       label,
@@ -466,6 +485,65 @@ export async function verifyAiEditKey(
     keyId: parsed.keyId,
     label: typeof data.label === 'string' ? data.label : '',
   };
+}
+
+
+export interface ResolvedAiEditKey {
+  eventId: string;
+  keyId: string;
+  label: string;
+}
+
+function isAiEditKeyExpired(
+  data: FirebaseFirestore.DocumentData,
+  now: Date = new Date(),
+): boolean {
+  const raw = data.expiresAt;
+  if (!raw) return false;
+  const date =
+    raw instanceof Date
+      ? raw
+      : typeof (raw as { toDate?: unknown }).toDate === 'function'
+        ? (raw as { toDate: () => Date }).toDate()
+        : typeof raw === 'string'
+          ? new Date(raw)
+          : null;
+  if (!date || Number.isNaN(date.getTime())) return false;
+  return date.getTime() <= now.getTime();
+}
+
+/**
+ * キー単体から所属イベントを特定する（接続URL /ai-connect/{key} 用）。
+ * 検索用ハッシュ（keyLookupHash）でコレクショングループ検索して候補を
+ * 絞り、secret のハッシュで本照合する。失効済み・期限切れは候補から
+ * 外す。検索用ハッシュを持たない既存キーは引けない（再発行が必要）。
+ * 出店者の自分専用キー（lib/exhibitor-ai-key.ts の findExhibitorAiKey）
+ * と同じ作法。
+ */
+export async function findAiEditKey(
+  presented: string | null | undefined,
+): Promise<ResolvedAiEditKey | null> {
+  const key = typeof presented === 'string' ? presented.trim() : '';
+  const parsed = parseAiEditKey(key);
+  if (!parsed) return null;
+  const snap = await db
+    .collectionGroup(AI_EDIT_KEYS_COLLECTION)
+    .where('keyLookupHash', '==', aiEditKeyLookupHash(key))
+    .get();
+  for (const doc of snap.docs) {
+    const data = doc.data();
+    if (doc.id !== parsed.keyId) continue;
+    if (data.revokedAt || isAiEditKeyExpired(data)) continue;
+    if (!aiEditSecretMatches(parsed.secret, data.hash)) continue;
+    const eventRef = doc.ref.parent.parent;
+    if (!eventRef) continue;
+    return {
+      eventId: eventRef.id,
+      keyId: doc.id,
+      label: typeof data.label === 'string' ? data.label : '',
+    };
+  }
+  return null;
 }
 
 /**

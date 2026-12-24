@@ -5,7 +5,11 @@
 //
 // 主催者は自分の AI に「このURLを読んで接続して」と渡すだけ。
 // ガイドは公開ページ（/ai-edit-guide）で text/plain の Markdown として
-// 配る。キー自体は載せない（キーは主催者が別途 AI に渡す）。
+// 配る。キー自体は載せない（キーは接続URL・接続メッセージでのみ渡す）。
+// キー発行時に出る接続URL（/ai-connect/{key}、buildAiConnectPage）は、
+// 説明・実イベントID入りのベースURL・キーが全て入った1つのURLで、
+// URL自体がキーそのもの（扱いはキーと同じ）。従来の接続メッセージは
+// URLを開けないAI向けの予備として残す。
 // 出店者の自分専用キー向けの章は E3 の独立ガイド
 // （lib/exhibitor-ai-guide.ts、GET /api/ai/guide）にも置き、ここでは
 // 主催者向けに要約と案内を載せる。
@@ -168,8 +172,73 @@ export function buildAiEditConnectionMessage(input: {
     `- 最初のアクセス先: ${summaryUrl}`,
     `- AI編集キー（すべてのリクエストに、ヘッダ「X-AI-Key: ${keyPart}」を付けてください）`,
     '',
+    '最初のアクセス先のURLには私のイベントIDが入っています。ガイド中の {eventId} はこのURLのイベントID部分です。イベントIDやURLを推測したり組み立て直したりせず、この最初のアクセス先のURLをそのまま使ってください。',
+    '',
     'ガイドを読んだら、まずセットアップ状況（最初のアクセス先の /setup-status への GET）を取得して、どこまで出来ていて何が残っているかを把握してください。',
     'そのうえで、ガイドの「はじめの進め方（ガイド付きセットアップ）」のとおり、私に1つずつ質問して進めてください。私の仕事は質問に答えることと画像を渡すことだけにしてください。',
     '進め方や内容でわからないことがあれば、私に聞いてください。',
   ].join('\n');
+}
+
+/**
+ * 「一つのURL」接続形の接続URLを組み立てる（純粋関数）。キー発行時に
+ * このURLを1つ出すだけにし、主催者・出店者はこれをコピーして自分の
+ * AI に渡す。AI がこのURLを開くと、説明・ベースURL・キー・ガイド全文が
+ * 1つのテキストで返る（app/ai-connect/[key]/route.ts）。
+ * URL自体がキーそのものなので、扱いはキーと同じ（他人に渡さない）。
+ */
+export function buildAiConnectUrl(origin: string, key: string): string {
+  const root = origin.replace(/\/+$/, '');
+  return `${root}/ai-connect/${encodeURIComponent(key)}`;
+}
+
+/**
+ * 接続URL（/ai-connect/{key}）を開いたときに返すページ本文
+ * （text/plain の Markdown、純粋関数）。有効な主催者キーでのみ返し、
+ * 接続情報（実イベントID入りのベースURL・キー・setup-status の
+ * 最初の一手・ガイド付きセットアップの指示）とガイド全文
+ * （{eventId} は実IDに置き換え済み）を1ページにまとめる。
+ * AI はこの1ページだけで接続できる。
+ */
+export function buildAiConnectPage(input: {
+  origin: string;
+  eventId: string;
+  key: string;
+}): string {
+  const root = input.origin.replace(/\/+$/, '');
+  const ep = aiEditEndpoints(root, input.eventId);
+  const guide = buildAiEditGuide(root).replaceAll(
+    '{eventId}',
+    encodeURIComponent(input.eventId),
+  );
+  const header = [
+    '# Push-taro EVENT AI接続ページ',
+    '',
+    '私のイベント（Push-taro EVENT）の運用をお願いします。',
+    'このページには、接続に必要な説明・APIのベースURL・キーが全て入っています。',
+    '',
+    '## 接続情報',
+    '',
+    `- APIのベースURL: ${ep.summary}`,
+    `- セットアップ状況（最初に取得するURL）: ${ep.setupStatus}`,
+    `- AI編集キー（すべてのリクエストに、ヘッダ「X-AI-Key: ${input.key}」を付けてください）`,
+    `- 接続ガイドURL: ${root}/ai-edit-guide （ガイド全文はこのページの下にも載せています）`,
+    '',
+    'ベースURLには私のイベントIDが入っています。ガイド中の {eventId} はこのベースURLのイベントID部分です（下のガイドでは既に実IDに置き換え済みです）。イベントIDやURLを推測したり組み立て直したりせず、このベースURLをそのまま使ってください。',
+    '',
+    '## 最初にやること',
+    '',
+    `1. まずセットアップ状況（GET ${ep.setupStatus}、ヘッダ「X-AI-Key」付き）を取得して、どこまで出来ていて何が残っているかを把握してください。`,
+    '2. そのうえで、下のガイドの「はじめの進め方（ガイド付きセットアップ）」のとおり、私に1つずつ質問して進めてください。私の仕事は質問に答えることと画像を渡すことだけにしてください。',
+    '3. 進め方や内容でわからないことがあれば、私に聞いてください。',
+    '',
+    '## セキュリティ',
+    '',
+    '- この接続URLとキーは他人に教えないでください。漏れた可能性がある場合は、私が管理画面からキーを失効して新しいキーを発行します（失効するとこのURLも開けなくなります）。',
+    '- キーはこのイベントにだけ効きます。',
+    '',
+    '---',
+    '',
+  ].join('\n');
+  return header + guide;
 }

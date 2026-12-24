@@ -4,6 +4,7 @@
 // メッセージにはガイドURLとキーが1回だけ差し込まれることを守る。
 import { describe, expect, it } from 'vitest';
 import {
+  buildExhibitorAiConnectPage,
   buildExhibitorAiConnectionMessage,
   buildExhibitorAiGuide,
 } from './exhibitor-ai-guide';
@@ -45,5 +46,21 @@ describe('buildExhibitorAiConnectionMessage', () => {
       key: null,
     });
     expect(message).toContain('＜自分の画面で発行したキー＞');
+  });
+});
+
+describe('buildExhibitorAiConnectPage', () => {
+  it('発見入口・キー・ガイド全文が入り、主催者用ベースURLは出ない', () => {
+    const page = buildExhibitorAiConnectPage({
+      origin: 'https://example.com/',
+      key: 'pte_event-1.key12345.secret-secret-secret',
+    });
+    expect(page).toContain('https://example.com/api/ai/v1/me');
+    expect(page).toContain(
+      'X-AI-Key: pte_event-1.key12345.secret-secret-secret',
+    );
+    expect(page).toContain('https://example.com/api/ai/guide');
+    expect(page).toContain('出店者の自分専用キーで接続した AI へ');
+    expect(page).not.toContain('/api/ai/v1/events/');
   });
 });
