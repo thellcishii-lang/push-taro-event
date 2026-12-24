@@ -1,11 +1,12 @@
 // app/ai-connect/[key]/route.test.ts
 // AI連携URL（/ai-connect/{token}、1回限り・24時間）:
-// - 有効な主催者トークンの最初の開封では、説明・実イベントID入りの
-//   ベースURL・キーが入ったページが返る（{eventId} は実IDに置換済み）
-// - 有効な出店者トークンでは、自分専用の接続ページが返る
+// - 有効な主催者トークンの最初の開封では、元の接続メッセージ
+//   （buildAiEditConnectionMessage）そのものだけが返る（追加なし・
+//   ガイド全文の貼り付けなし。2026-12-24 石井さん指定）
+// - 有効な出店者トークンでは、出店者の接続メッセージそのものが返る
+// - 取得形式（Accept: text/html 含む）によらず全員に同じ平文を返す
 // - 開封済み・期限切れ・失効済み（消費で引けない）は理由を区別しない
 //   404 で、提示された値やイベント情報を本文に漏らさない
-// - HTMLを求める取得にはガイド全文なしの軽いHTMLを返す（消費は1回だけ）
 // - HEAD とプリフェッチ・プレビューでは消費しない
 // - キー入りURLの旧形（pta_ / pte_）は照合せず404
 // - noindex / no-store / no-referrer 等のヘッダが付く
@@ -20,6 +21,8 @@ vi.mock('@/lib/ai-connect-link', () => ({
 }));
 
 import { GET, HEAD } from './route';
+import { buildAiEditConnectionMessage } from '@/lib/event-ai-edit-guide';
+import { buildExhibitorAiConnectionMessage } from '@/lib/exhibitor-ai-guide';
 
 const TOKEN = 'ptl_token12345.secret-secret-secret';
 const ORGANIZER_KEY = 'pta_key12345.secret-secret-secret';
@@ -39,7 +42,7 @@ beforeEach(() => {
 });
 
 describe('GET /ai-connect/[key]', () => {
-  it('有効な主催者トークンの開封では接続ページ全文が返る', async () => {
+  it('有効な主催者トークンの開封では接続メッセージそのものだけが返る', async () => {
     mocks.consumeAiConnectLink.mockResolvedValue({
       kind: 'organizer',
       eventId: 'event-1',
@@ -56,23 +59,32 @@ describe('GET /ai-connect/[key]', () => {
     expect(res.headers.get('cache-control')).toBe('no-store');
     expect(res.headers.get('x-robots-tag')).toBe('noindex, nofollow');
     expect(res.headers.get('referrer-policy')).toBe('no-referrer');
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+    // 本文は元の接続メッセージと完全一致（見出し等の追加なし）
+    expect(body).toBe(
+      buildAiEditConnectionMessage({
+        origin: 'https://example.com',
+        eventId: 'event-1',
+        key: ORGANIZER_KEY,
+      }),
+    );
+    expect(body).toContain('https://example.com/ai-edit-guide');
+    expect(body).toContain('- イベントID: event-1');
     expect(body).toContain(
       '- APIのベースURL: https://example.com/api/ai/v1/events/event-1',
-    );
-    expect(body).toContain(`X-AI-Key: ${ORGANIZER_KEY}`);
-    expect(body).toContain(
-      'ベースURLには私のイベントIDが入っています。ガイド中の {eventId} はこのベースURLのイベントID部分です（下のガイドでは既に実IDに置き換え済みです）。イベントIDやURLを推測したり組み立て直したりせず、このベースURLをそのまま使ってください。',
     );
     expect(body).toContain(
       'https://example.com/api/ai/v1/events/event-1/setup-status',
     );
-    expect(body).toContain('はじめの進め方（ガイド付きセットアップ）');
-    // ガイド中の {eventId} は実IDに置き換え済み（冒頭の説明文を除く）
-    expect(body).not.toContain('/api/ai/v1/events/{eventId}');
+    expect(body).toContain(`X-AI-Key: ${ORGANIZER_KEY}`);
+    expect(body).toContain('ガイド付きセットアップ');
+    // ガイド全文は貼らない
+    expect(body).not.toContain('できること（エンドポイント）');
+    expect(body).not.toContain('# Push-taro EVENT AI接続ページ');
     expect(mocks.consumeAiConnectLink).toHaveBeenCalledWith(TOKEN);
   });
 
-  it('有効な出店者トークンの開封では自分専用の接続ページが返る', async () => {
+  it('有効な出店者トークンの開封では出店者の接続メッセージそのものが返る', async () => {
     mocks.consumeAiConnectLink.mockResolvedValue({
       kind: 'exhibitor',
       eventId: 'event-1',
@@ -85,17 +97,26 @@ describe('GET /ai-connect/[key]', () => {
     const body = await res.text();
 
     expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toContain('text/plain');
     expect(res.headers.get('cache-control')).toBe('no-store');
     expect(res.headers.get('x-robots-tag')).toBe('noindex, nofollow');
     expect(res.headers.get('referrer-policy')).toBe('no-referrer');
+    expect(body).toBe(
+      buildExhibitorAiConnectionMessage({
+        origin: 'https://example.com',
+        eventId: 'event-1',
+        key: EXHIBITOR_KEY,
+      }),
+    );
+    expect(body).toContain('- イベントID: event-1');
     expect(body).toContain('https://example.com/api/ai/v1/me');
     expect(body).toContain(`X-AI-Key: ${EXHIBITOR_KEY}`);
-    expect(body).toContain('出店者の自分専用キーで接続した AI へ');
-    // 主催者用ベースURL（イベントID入り）は出さない
+    // ガイド全文は貼らず、主催者用ベースURL（イベントID入り）も出さない
+    expect(body).not.toContain('出店者の自分専用キーで接続した AI へ');
     expect(body).not.toContain('/api/ai/v1/events/event-1');
   });
 
-  it('HTMLを求める取得には軽いHTML（接続情報のみ）を返す', async () => {
+  it('HTMLを求める取得でも同じ接続メッセージの平文を返す（主催者）', async () => {
     mocks.consumeAiConnectLink.mockResolvedValue({
       kind: 'organizer',
       eventId: 'event-1',
@@ -111,26 +132,23 @@ describe('GET /ai-connect/[key]', () => {
     );
     const body = await res.text();
     expect(res.status).toBe(200);
-    expect(res.headers.get('content-type')).toContain('text/html');
+    expect(res.headers.get('content-type')).toContain('text/plain');
     expect(res.headers.get('cache-control')).toBe('no-store');
     expect(res.headers.get('x-robots-tag')).toBe('noindex, nofollow');
     expect(res.headers.get('referrer-policy')).toBe('no-referrer');
-    expect(body).toContain('<meta name="robots" content="noindex, nofollow">');
-    expect(body).toContain('- イベントID: event-1');
-    expect(body).toContain(
-      '- APIのベースURL: https://example.com/api/ai/v1/events/event-1',
+    expect(body).toBe(
+      buildAiEditConnectionMessage({
+        origin: 'https://example.com',
+        eventId: 'event-1',
+        key: ORGANIZER_KEY,
+      }),
     );
-    expect(body).toContain(
-      'https://example.com/api/ai/v1/events/event-1/setup-status',
-    );
-    expect(body).toContain(`X-AI-Key: ${ORGANIZER_KEY}`);
-    expect(body).toContain('https://example.com/ai-edit-guide');
-    // ガイド全文は載せない（軽くする）
+    expect(body).not.toContain('<pre>');
     expect(body).not.toContain('できること（エンドポイント）');
     expect(mocks.consumeAiConnectLink).toHaveBeenCalledTimes(1);
   });
 
-  it('出店者トークンでもHTML取得には軽いHTMLを返す', async () => {
+  it('HTMLを求める取得でも同じ接続メッセージの平文を返す（出店者）', async () => {
     mocks.consumeAiConnectLink.mockResolvedValue({
       kind: 'exhibitor',
       eventId: 'event-1',
@@ -144,11 +162,15 @@ describe('GET /ai-connect/[key]', () => {
     );
     const body = await res.text();
     expect(res.status).toBe(200);
-    expect(res.headers.get('content-type')).toContain('text/html');
-    expect(body).toContain('- イベントID: event-1');
-    expect(body).toContain('https://example.com/api/ai/v1/me');
-    expect(body).toContain(`X-AI-Key: ${EXHIBITOR_KEY}`);
-    expect(body).not.toContain('LP風ページのスロット');
+    expect(res.headers.get('content-type')).toContain('text/plain');
+    expect(body).toBe(
+      buildExhibitorAiConnectionMessage({
+        origin: 'https://example.com',
+        eventId: 'event-1',
+        key: EXHIBITOR_KEY,
+      }),
+    );
+    expect(body).not.toContain('<pre>');
     expect(body).not.toContain('/api/ai/v1/events/event-1');
   });
 

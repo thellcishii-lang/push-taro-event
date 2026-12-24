@@ -5,10 +5,9 @@
 // 主催者が AI編集キーを発行・失効し、接続ガイドの URL を確認し、
 // AI が行った編集の履歴を見るための画面部品。
 // 発行直後だけ、1回限り・24時間のAI連携URL（/ai-connect/{token}。
-// 開くと説明・ベースURL・キーが全て入っている）と、URLを開けない
-// AIへ貼る実キー入りの接続メッセージを表示する（再表示はできない）。
-// どちらもコピーしたらその表示だけ消える（URLで開けなかったときに
-// 接続メッセージへ切り替えられるよう、片方のコピーでは他方は消さない）。
+// 開くと説明・ベースURL・キーが全て入っている）を表示する
+// （再表示はできない）。渡し方は連携URLだけ（接続メッセージの
+// 予備表示は置かない）。コピーしたら表示は消える。
 import { useCallback, useEffect, useState } from 'react';
 import type { Locale } from '@/lib/i18n';
 import { adminText } from '@/lib/ui-text';
@@ -19,10 +18,7 @@ import {
   adminButtonContentStyle,
   adminErrorTextStyle,
 } from '@/components/AdminBrand';
-import {
-  buildAiConnectUrl,
-  buildAiEditConnectionMessage,
-} from '@/lib/event-ai-edit-guide';
+import { buildAiConnectUrl } from '@/lib/event-ai-edit-guide';
 
 const VIOLET = '#6D28D9';
 
@@ -135,7 +131,6 @@ export function AiEditSection({
   const [issuedConnectToken, setIssuedConnectToken] = useState<string | null>(
     null,
   );
-  const [issuedKey, setIssuedKey] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -175,7 +170,6 @@ export function AiEditSection({
       setIssuedConnectToken(
         typeof data.connectToken === 'string' ? data.connectToken : null,
       );
-      setIssuedKey(typeof data.key === 'string' ? data.key : null);
       setLabel('');
       void loadAll();
     } catch {
@@ -201,30 +195,16 @@ export function AiEditSection({
     }
   };
 
-  // 主催者がコピーして自分の AI に渡す「連携URL」と、URLを開けない
-  // AIへ貼る実キー入りの「接続メッセージ」。
+  // 主催者がコピーして自分の AI に渡すだけの「連携URL」1つ。
   const connectUrl = issuedConnectToken
     ? buildAiConnectUrl(origin, issuedConnectToken)
-    : '';
-  const connectionMessage = issuedKey
-    ? buildAiEditConnectionMessage({ origin, eventId, key: issuedKey })
     : '';
 
   const handleCopyUrl = async () => {
     try {
       await navigator.clipboard.writeText(connectUrl);
       // コピーしたら表示されなくなる（再表示はできない）。
-      // 接続メッセージは、URLで開けなかったときの予備として残す。
       setIssuedConnectToken(null);
-    } catch {
-      // コピーできない環境では表示から手動でコピーしてもらう
-    }
-  };
-
-  const handleCopyMessage = async () => {
-    try {
-      await navigator.clipboard.writeText(connectionMessage);
-      setIssuedKey(null);
     } catch {
       // コピーできない環境では表示から手動でコピーしてもらう
     }
@@ -276,7 +256,7 @@ export function AiEditSection({
       </button>
       {errorMessage && <p style={adminErrorTextStyle}>{errorMessage}</p>}
 
-      {(issuedConnectToken || issuedKey) && (
+      {issuedConnectToken && (
         <div
           style={{
             marginTop: 16,
@@ -286,74 +266,39 @@ export function AiEditSection({
             border: '1px solid #fde68a',
           }}
         >
-          {issuedConnectToken && (
-            <>
-              <p style={{ fontSize: 13, fontWeight: 700, margin: '0 0 6px' }}>
-                {adminText(locale, 'aiEditConnectUrlLabel')}
-              </p>
-              <pre
-                style={{
-                  display: 'block',
-                  fontSize: 13,
-                  fontWeight: 600,
-                  whiteSpace: 'pre-wrap',
-                  wordBreak: 'break-all',
-                  backgroundColor: '#ffffff',
-                  border: '1px solid #e2e8f0',
-                  borderRadius: 8,
-                  padding: '10px 12px',
-                  margin: 0,
-                }}
-              >
-                {connectUrl}
-              </pre>
-              <button
-                onClick={() => void handleCopyUrl()}
-                style={{
-                  ...primaryButtonStyle,
-                  display: 'block',
-                  width: '100%',
-                  marginTop: 10,
-                }}
-              >
-                {adminText(locale, 'aiEditCopyUrlButton')}
-              </button>
-              <p style={{ fontSize: 12.5, color: '#92400e', margin: '10px 0 0' }}>
-                {adminText(locale, 'aiEditConnectUrlNote')}
-              </p>
-            </>
-          )}
-          {issuedKey && (
-            <>
-              <p style={{ fontSize: 12.5, color: '#64748b', margin: '16px 0 6px' }}>
-                {adminText(locale, 'aiEditConnectMessageFallbackNote')}
-              </p>
-              <p style={{ fontSize: 13, fontWeight: 700, margin: '0 0 6px' }}>
-                {adminText(locale, 'aiEditConnectionLabel')}
-              </p>
-              <pre
-                style={{
-                  display: 'block',
-                  fontSize: 12.5,
-                  whiteSpace: 'pre-wrap',
-                  wordBreak: 'break-all',
-                  backgroundColor: '#ffffff',
-                  border: '1px solid #e2e8f0',
-                  borderRadius: 8,
-                  padding: '10px 12px',
-                  margin: 0,
-                }}
-              >
-                {connectionMessage}
-              </pre>
-              <button
-                onClick={() => void handleCopyMessage()}
-                style={{ ...smallButtonStyle, marginTop: 10 }}
-              >
-                {adminText(locale, 'aiEditCopyButton')}
-              </button>
-            </>
-          )}
+          <p style={{ fontSize: 13, fontWeight: 700, margin: '0 0 6px' }}>
+            {adminText(locale, 'aiEditConnectUrlLabel')}
+          </p>
+          <pre
+            style={{
+              display: 'block',
+              fontSize: 13,
+              fontWeight: 600,
+              whiteSpace: 'pre-wrap',
+              wordBreak: 'break-all',
+              backgroundColor: '#ffffff',
+              border: '1px solid #e2e8f0',
+              borderRadius: 8,
+              padding: '10px 12px',
+              margin: 0,
+            }}
+          >
+            {connectUrl}
+          </pre>
+          <button
+            onClick={() => void handleCopyUrl()}
+            style={{
+              ...primaryButtonStyle,
+              display: 'block',
+              width: '100%',
+              marginTop: 10,
+            }}
+          >
+            {adminText(locale, 'aiEditCopyUrlButton')}
+          </button>
+          <p style={{ fontSize: 12.5, color: '#92400e', margin: '10px 0 0' }}>
+            {adminText(locale, 'aiEditConnectUrlNote')}
+          </p>
         </div>
       )}
 
