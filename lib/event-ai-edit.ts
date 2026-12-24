@@ -37,6 +37,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { FieldValue } from 'firebase-admin/firestore';
 import { db } from './firebase-admin';
+import { createAiConnectLink } from './ai-connect-link';
 import type { EventConfig } from './event';
 import type { EventChatSettings } from './event-chat-settings';
 
@@ -390,11 +391,20 @@ export function summarizeChatSettingsDiff(
 
 // ─── Firestore 読み書き ───
 
-/** AI編集キーを発行する。平文のキーはこの戻り値で1回だけ返す。 */
+/**
+ * AI編集キーを発行する。あわせて1回限り・24時間のAI連携URL
+ * トークンを作る（lib/ai-connect-link.ts）。画面へ出すのは連携URL
+ * だけで、キー平文は連携URLを開いたAIにだけ明かされる。
+ */
 export async function issueAiEditKey(
   eventId: string,
   label: string,
-): Promise<{ key: string; summary: AiEditKeySummary }> {
+): Promise<{
+  key: string;
+  connectToken: string;
+  connectExpiresAt: string;
+  summary: AiEditKeySummary;
+}> {
   const ref = keysRef(eventId).doc();
   const secret = randomBytes(24).toString('base64url');
   const key = `pta_${ref.id}.${secret}`;
@@ -408,9 +418,17 @@ export async function issueAiEditKey(
     lastUsedAt: null,
     revokedAt: null,
   });
+  const link = await createAiConnectLink({
+    kind: 'organizer',
+    eventId,
+    keyId: ref.id,
+    key,
+  });
   const snap = await ref.get();
   return {
     key,
+    connectToken: link.token,
+    connectExpiresAt: link.expiresAt,
     summary: {
       id: ref.id,
       label,

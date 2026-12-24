@@ -1,7 +1,8 @@
 // app/api/events/[eventId]/ai-edit-keys/route.test.ts
 // 主催者のAI編集キー発行・一覧 API
 // - 主催者本人ガードを通らない場合は発行・一覧とも止まる
-// - 平文キーは発行レスポンスで一度だけ返し、一覧ではメタ情報だけ返す
+// - 発行レスポンスではキー平文を返さず、1回限り連携URLトークンだけを
+//   一度だけ返し、一覧ではメタ情報だけ返す
 // - ラベル検証は lib/event-ai-edit.ts の規則を通す
 import { NextResponse } from 'next/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -58,6 +59,8 @@ beforeEach(() => {
   });
   mocks.issueAiEditKey.mockResolvedValue({
     key: 'pta_key12345.secret-secret-secret',
+    connectToken: 'ptl_token12345.secret-secret-secret',
+    connectExpiresAt: '2027-01-01T00:00:00.000Z',
     summary: summary(),
   });
   mocks.listAiEditKeys.mockResolvedValue([summary()]);
@@ -73,12 +76,14 @@ describe('POST ai-edit-keys', () => {
     expect(mocks.issueAiEditKey).not.toHaveBeenCalled();
   });
 
-  it('ラベルを整えて発行し、平文キーを201で一度だけ返す', async () => {
+  it('ラベルを整えて発行し、連携URLトークンだけを201で一度だけ返す', async () => {
     const res = await POST(postRequest({ label: '  自分のAI  ' }), params);
     expect(res.status).toBe(201);
     const body = await res.json();
     expect(body.ok).toBe(true);
-    expect(body.key).toBe('pta_key12345.secret-secret-secret');
+    expect(body.connectToken).toBe('ptl_token12345.secret-secret-secret');
+    expect(body).not.toHaveProperty('key');
+    expect(JSON.stringify(body)).not.toContain('pta_');
     expect(body.summary).toEqual(summary());
     expect(mocks.issueAiEditKey).toHaveBeenCalledWith(EVENT_ID, '自分のAI');
   });
@@ -86,6 +91,8 @@ describe('POST ai-edit-keys', () => {
   it('本文が無くてもラベルなしで発行できる', async () => {
     mocks.issueAiEditKey.mockResolvedValue({
       key: 'pta_key12345.secret-secret-secret',
+      connectToken: 'ptl_token12345.secret-secret-secret',
+      connectExpiresAt: '2027-01-01T00:00:00.000Z',
       summary: summary({ label: '' }),
     });
     const res = await POST(postRequest(), params);
