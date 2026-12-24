@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import {
   aiEditEndpoints,
   buildAiConnectPage,
+  buildAiConnectSummary,
   buildAiConnectUrl,
   buildAiEditConnectionMessage,
   buildAiEditGuide,
@@ -116,18 +117,22 @@ describe('buildAiEditGuide', () => {
 });
 
 describe('buildAiEditConnectionMessage', () => {
-  it('ガイドURL・イベントID・最初のアクセス先・キーを差し込む', () => {
+  it('ガイドURL・イベントID・ベースURL・setup-status・実キーを明示する', () => {
     const message = buildAiEditConnectionMessage({
       origin: 'https://example.com/',
       eventId: 'event-1',
       key: 'pta_key12345.secret-secret-secret',
     });
     expect(message).toContain('https://example.com/ai-edit-guide');
-    expect(message).toContain('イベントID: event-1');
+    expect(message).toContain('- イベントID: event-1');
     expect(message).toContain(
-      'https://example.com/api/ai/v1/events/event-1',
+      '- APIのベースURL: https://example.com/api/ai/v1/events/event-1',
+    );
+    expect(message).toContain(
+      '- セットアップ状況（最初に取得するURL）: https://example.com/api/ai/v1/events/event-1/setup-status',
     );
     expect(message).toContain('X-AI-Key: pta_key12345.secret-secret-secret');
+    expect(message).toContain('ガイド付きセットアップ');
   });
 
   it('キー無しではプレースホルダになる', () => {
@@ -170,5 +175,26 @@ describe('buildAiConnectUrl / buildAiConnectPage', () => {
     // ガイド全文入りで、{eventId} は実IDに置き換え済み
     expect(page).toContain('Push-taro EVENT「AI編集」接続ガイド');
     expect(page).not.toContain('/api/ai/v1/events/{eventId}');
+    expect(page).toContain('- イベントID: event-1');
+  });
+
+  it('軽い要約には接続情報とガイドURLだけ入り、ガイド全文は入らない', () => {
+    const summary = buildAiConnectSummary({
+      origin: 'https://example.com/',
+      eventId: 'event-1',
+      key: 'pta_key12345.secret-secret-secret',
+    });
+    expect(summary).toContain('- イベントID: event-1');
+    expect(summary).toContain(
+      '- APIのベースURL: https://example.com/api/ai/v1/events/event-1',
+    );
+    expect(summary).toContain(
+      'https://example.com/api/ai/v1/events/event-1/setup-status',
+    );
+    expect(summary).toContain('X-AI-Key: pta_key12345.secret-secret-secret');
+    expect(summary).toContain('https://example.com/ai-edit-guide');
+    expect(summary).toContain('ガイド付きセットアップ');
+    expect(summary).not.toContain('できること（エンドポイント）');
+    expect(summary.length).toBeLessThan(3000);
   });
 });

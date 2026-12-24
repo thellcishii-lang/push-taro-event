@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildExhibitorAiConnectPage,
+  buildExhibitorAiConnectSummary,
   buildExhibitorAiConnectionMessage,
   buildExhibitorAiGuide,
 } from './exhibitor-ai-guide';
@@ -28,16 +29,21 @@ describe('buildExhibitorAiGuide', () => {
 });
 
 describe('buildExhibitorAiConnectionMessage', () => {
-  it('ガイドURLとキーを差し込む', () => {
+  it('ガイドURL・イベントID・ベースURL・実キーを明示する', () => {
     const message = buildExhibitorAiConnectionMessage({
       origin: 'https://example.com/',
+      eventId: 'event-1',
       key: 'pte_event-1.key12345.secret-secret-secret',
     });
     expect(message).toContain('https://example.com/api/ai/guide');
-    expect(message).toContain('https://example.com/api/ai/v1/me');
+    expect(message).toContain('- イベントID: event-1');
+    expect(message).toContain(
+      '- APIのベースURL（最初のアクセス先）: https://example.com/api/ai/v1/me',
+    );
     expect(message).toContain(
       'X-AI-Key: pte_event-1.key12345.secret-secret-secret',
     );
+    expect(message).toContain('編集の進め方（基本形）');
   });
 
   it('キー無しではプレースホルダになる', () => {
@@ -62,5 +68,22 @@ describe('buildExhibitorAiConnectPage', () => {
     expect(page).toContain('https://example.com/api/ai/guide');
     expect(page).toContain('出店者の自分専用キーで接続した AI へ');
     expect(page).not.toContain('/api/ai/v1/events/');
+  });
+
+  it('軽い要約には接続情報とガイドURLだけ入り、ガイド全文は入らない', () => {
+    const summary = buildExhibitorAiConnectSummary({
+      origin: 'https://example.com/',
+      eventId: 'event-1',
+      key: 'pte_event-1.key12345.secret-secret-secret',
+    });
+    expect(summary).toContain('- イベントID: event-1');
+    expect(summary).toContain('https://example.com/api/ai/v1/me');
+    expect(summary).toContain(
+      'X-AI-Key: pte_event-1.key12345.secret-secret-secret',
+    );
+    expect(summary).toContain('https://example.com/api/ai/guide');
+    expect(summary).not.toContain('LP風ページのスロット');
+    expect(summary).not.toContain('/api/ai/v1/events/');
+    expect(summary.length).toBeLessThan(3000);
   });
 });

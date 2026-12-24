@@ -2175,6 +2175,24 @@ export const REDEEM_TEXT = {
     zh: '请复制此 URL 并交给要连接的 AI。连接 URL 只能打开一次，发行后 24 小时过期。复制后将不再显示。请勿交给其他人。',
     ko: '연결할 AI에게 이 URL을 복사해 전달하세요. 연결 URL은 한 번만 열 수 있으며 발급 후 24시간이 지나면 만료됩니다. 복사하면 더 이상 표시되지 않습니다. 다른 사람에게는 전달하지 마세요.',
   },
+  aiKeyConnectMessageFallbackNote: {
+    ja: 'URLを開けないAIには、下の接続メッセージをコピーして貼ってください。',
+    en: 'If your AI cannot open URLs, copy and paste the connection message below instead.',
+    zh: '如果您的 AI 无法打开 URL，请复制下面的连接消息并粘贴。',
+    ko: 'URL을 열 수 없는 AI에게는 아래 연결 메시지를 복사해 붙여넣으세요.',
+  },
+  aiKeyConnectionLabel: {
+    ja: '接続メッセージ',
+    en: 'Connection message',
+    zh: '连接消息',
+    ko: '연결 메시지',
+  },
+  aiKeyCopyAllButton: {
+    ja: '文章をすべてコピー',
+    en: 'Copy the whole message',
+    zh: '复制全部内容',
+    ko: '전체 내용 복사',
+  },
   aiKeyListEmpty: {
     ja: '発行済みのキーはありません',
     en: 'No keys issued yet',
@@ -4440,6 +4458,24 @@ export const ADMIN_TEXT = {
     en: 'Copy this URL and give it to the AI you want to connect. The connection URL can be opened only once and expires 24 hours after it is issued. Once you copy it, it will no longer be shown. Please do not give it to anyone else.',
     zh: '请复制此 URL 并交给要连接的 AI。连接 URL 只能打开一次，发行后 24 小时过期。复制后将不再显示。请勿交给其他人。',
     ko: '연결할 AI에게 이 URL을 복사해 전달하세요. 연결 URL은 한 번만 열 수 있으며 발급 후 24시간이 지나면 만료됩니다. 복사하면 더 이상 표시되지 않습니다. 다른 사람에게는 전달하지 마세요.',
+  },
+  aiEditConnectMessageFallbackNote: {
+    ja: 'URLを開けないAIには、下の接続メッセージをコピーして貼ってください。',
+    en: 'If your AI cannot open URLs, copy and paste the connection message below instead.',
+    zh: '如果您的 AI 无法打开 URL，请复制下面的连接消息并粘贴。',
+    ko: 'URL을 열 수 없는 AI에게는 아래 연결 메시지를 복사해 붙여넣으세요.',
+  },
+  aiEditConnectionLabel: {
+    ja: '接続メッセージ',
+    en: 'Connection message',
+    zh: '连接消息',
+    ko: '연결 메시지',
+  },
+  aiEditCopyButton: {
+    ja: '文章をすべてコピー',
+    en: 'Copy the whole message',
+    zh: '复制全部内容',
+    ko: '전체 내용 복사',
   },
   aiEditKeysEmpty: {
     ja: '発行済みのキーはありません',
