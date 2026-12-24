@@ -5,6 +5,7 @@
 // - 有効な出店者トークンでは、自分専用の接続ページが返る
 // - 開封済み・期限切れ・失効済み（消費で引けない）は理由を区別しない
 //   404 で、提示された値やイベント情報を本文に漏らさない
+// - HTMLを求める取得にはガイド全文なしの軽いHTMLを返す（消費は1回だけ）
 // - HEAD とプリフェッチ・プレビューでは消費しない
 // - キー入りURLの旧形（pta_ / pte_）は照合せず404
 // - noindex / no-store / no-referrer 等のヘッダが付く
@@ -92,6 +93,77 @@ describe('GET /ai-connect/[key]', () => {
     expect(body).toContain('出店者の自分専用キーで接続した AI へ');
     // 主催者用ベースURL（イベントID入り）は出さない
     expect(body).not.toContain('/api/ai/v1/events/event-1');
+  });
+
+  it('HTMLを求める取得には軽いHTML（接続情報のみ）を返す', async () => {
+    mocks.consumeAiConnectLink.mockResolvedValue({
+      kind: 'organizer',
+      eventId: 'event-1',
+      keyId: 'key12345',
+      exhibitorId: null,
+      key: ORGANIZER_KEY,
+    });
+    const res = await GET(
+      requestFor(TOKEN, {
+        accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+      }),
+      paramsFor(TOKEN),
+    );
+    const body = await res.text();
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toContain('text/html');
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    expect(res.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+    expect(res.headers.get('referrer-policy')).toBe('no-referrer');
+    expect(body).toContain('<meta name="robots" content="noindex, nofollow">');
+    expect(body).toContain('- イベントID: event-1');
+    expect(body).toContain(
+      '- APIのベースURL: https://example.com/api/ai/v1/events/event-1',
+    );
+    expect(body).toContain(
+      'https://example.com/api/ai/v1/events/event-1/setup-status',
+    );
+    expect(body).toContain(`X-AI-Key: ${ORGANIZER_KEY}`);
+    expect(body).toContain('https://example.com/ai-edit-guide');
+    // ガイド全文は載せない（軽くする）
+    expect(body).not.toContain('できること（エンドポイント）');
+    expect(mocks.consumeAiConnectLink).toHaveBeenCalledTimes(1);
+  });
+
+  it('出店者トークンでもHTML取得には軽いHTMLを返す', async () => {
+    mocks.consumeAiConnectLink.mockResolvedValue({
+      kind: 'exhibitor',
+      eventId: 'event-1',
+      keyId: 'key12345',
+      exhibitorId: 'shop-1',
+      key: EXHIBITOR_KEY,
+    });
+    const res = await GET(
+      requestFor(TOKEN, { accept: 'text/html' }),
+      paramsFor(TOKEN),
+    );
+    const body = await res.text();
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toContain('text/html');
+    expect(body).toContain('- イベントID: event-1');
+    expect(body).toContain('https://example.com/api/ai/v1/me');
+    expect(body).toContain(`X-AI-Key: ${EXHIBITOR_KEY}`);
+    expect(body).not.toContain('LP風ページのスロット');
+    expect(body).not.toContain('/api/ai/v1/events/event-1');
+  });
+
+  it('HTMLを求めても404は同じ平文（形式で区別しない）', async () => {
+    const res = await GET(
+      requestFor(TOKEN, { accept: 'text/html' }),
+      paramsFor(TOKEN),
+    );
+    const body = await res.text();
+    expect(res.status).toBe(404);
+    expect(res.headers.get('content-type')).toContain('text/plain');
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    expect(res.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+    expect(body).toContain('この連携URLは使えません');
+    expect(body).not.toContain(TOKEN);
   });
 
   it('開封済み・期限切れ・失効済みは同じ404で、値や情報を漏らさない', async () => {

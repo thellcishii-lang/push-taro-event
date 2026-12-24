@@ -393,8 +393,8 @@ export function summarizeChatSettingsDiff(
 
 /**
  * AI編集キーを発行する。あわせて1回限り・24時間のAI連携URL
- * トークンを作る（lib/ai-connect-link.ts）。画面へ出すのは連携URL
- * だけで、キー平文は連携URLを開いたAIにだけ明かされる。
+ * トークンを作る（lib/ai-connect-link.ts）。画面へは連携URLと、
+ * URLを開けないAIへ貼る接続メッセージ用のキー平文を発行直後だけ出す。
  */
 export async function issueAiEditKey(
   eventId: string,
