@@ -4,8 +4,6 @@
 // メッセージにはガイドURLとキーが1回だけ差し込まれることを守る。
 import { describe, expect, it } from 'vitest';
 import {
-  buildExhibitorAiConnectPage,
-  buildExhibitorAiConnectSummary,
   buildExhibitorAiConnectionMessage,
   buildExhibitorAiGuide,
 } from './exhibitor-ai-guide';
@@ -55,35 +53,33 @@ describe('buildExhibitorAiConnectionMessage', () => {
   });
 });
 
-describe('buildExhibitorAiConnectPage', () => {
-  it('発見入口・キー・ガイド全文が入り、主催者用ベースURLは出ない', () => {
-    const page = buildExhibitorAiConnectPage({
-      origin: 'https://example.com/',
-      key: 'pte_event-1.key12345.secret-secret-secret',
-    });
-    expect(page).toContain('https://example.com/api/ai/v1/me');
-    expect(page).toContain(
-      'X-AI-Key: pte_event-1.key12345.secret-secret-secret',
-    );
-    expect(page).toContain('https://example.com/api/ai/guide');
-    expect(page).toContain('出店者の自分専用キーで接続した AI へ');
-    expect(page).not.toContain('/api/ai/v1/events/');
+describe('連携URL本文（DX形）', () => {
+  it('ガイドの接続方法は連携URL形式とヘッダー形式の2形式', () => {
+    const guide = buildExhibitorAiGuide('https://example.com');
+    expect(guide).toContain('連携URL形式（基本）');
+    expect(guide).toContain('認証ヘッダーは不要です（URL自体が鍵です）');
+    expect(guide).toContain('ヘッダー形式');
+    expect(guide).toContain('最初に開いてから30分以内なら何度でも開けます');
   });
 
-  it('軽い要約には接続情報とガイドURLだけ入り、ガイド全文は入らない', () => {
-    const summary = buildExhibitorAiConnectSummary({
+  it('接続・現在の状態が頭で、ベースURLは連携URL自体、最初の一手は /me', () => {
+    const connectUrl = 'https://example.com/ai-connect/token123';
+    const page = buildExhibitorAiConnectionMessage({
       origin: 'https://example.com/',
       eventId: 'event-1',
       key: 'pte_event-1.key12345.secret-secret-secret',
+      connectUrl,
+      currentState: ['出店者「テスト商店」として接続しています'],
     });
-    expect(summary).toContain('- イベントID: event-1');
-    expect(summary).toContain('https://example.com/api/ai/v1/me');
-    expect(summary).toContain(
-      'X-AI-Key: pte_event-1.key12345.secret-secret-secret',
+    expect(page.startsWith('接続できています。')).toBe(true);
+    expect(page).toContain('現在の状態:');
+    expect(page).toContain('https://example.com/api/ai/guide');
+    expect(page).toContain(`- APIベースURL: ${connectUrl}`);
+    expect(page).toContain(`GET ${connectUrl}/me`);
+    expect(page).toContain(
+      'https://example.com/api/ai/v1/me に認証ヘッダー X-AI-Key: pte_event-1.key12345.secret-secret-secret',
     );
-    expect(summary).toContain('https://example.com/api/ai/guide');
-    expect(summary).not.toContain('LP風ページのスロット');
-    expect(summary).not.toContain('/api/ai/v1/events/');
-    expect(summary.length).toBeLessThan(3000);
+    expect(page).not.toContain('/api/ai/v1/events/');
+    expect(page).toContain('最初に開いてから30分以内なら何度でも開けます');
   });
 });

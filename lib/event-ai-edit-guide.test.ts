@@ -7,11 +7,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   aiEditEndpoints,
-  buildAiConnectPage,
-  buildAiConnectSummary,
   buildAiConnectUrl,
   buildAiEditConnectionMessage,
   buildAiEditGuide,
+  wrapAiConnectPageHtml,
 } from './event-ai-edit-guide';
 
 describe('aiEditEndpoints', () => {
@@ -145,56 +144,47 @@ describe('buildAiEditConnectionMessage', () => {
   });
 });
 
-describe('buildAiConnectUrl / buildAiConnectPage', () => {
-  it('接続URLは {origin}/ai-connect/{key} 形', () => {
-    expect(
-      buildAiConnectUrl(
-        'https://example.com/',
-        'pta_key12345.secret-secret-secret',
-      ),
-    ).toBe('https://example.com/ai-connect/pta_key12345.secret-secret-secret');
+describe('buildAiConnectUrl / 連携URL本文（DX形）', () => {
+  it('接続URLは {origin}/ai-connect/{token} 形', () => {
+    expect(buildAiConnectUrl('https://example.com/', 'token123')).toBe(
+      'https://example.com/ai-connect/token123',
+    );
   });
 
-  it('接続ページには実ID入りベースURL・キー・setup-status・ガイド全文が入る', () => {
-    const page = buildAiConnectPage({
+  it('ガイドの接続方法は連携URL形式とヘッダー形式の2形式', () => {
+    const guide = buildAiEditGuide('https://example.com');
+    expect(guide).toContain('連携URL形式（基本）');
+    expect(guide).toContain('認証ヘッダーは不要です（URL自体が鍵です）');
+    expect(guide).toContain('ヘッダー形式');
+    expect(guide).toContain('最初に開いてから30分以内なら何度でも開けます');
+    expect(guide).toContain('連携URL + `/summary`');
+  });
+
+  it('連携URL本文は接続・現在の状態が頭で、ベースURLは連携URL自体', () => {
+    const connectUrl = 'https://example.com/ai-connect/token123';
+    const page = buildAiEditConnectionMessage({
       origin: 'https://example.com/',
       eventId: 'event-1',
       key: 'pta_key12345.secret-secret-secret',
+      connectUrl,
+      currentState: ['イベント「テスト」', '次に進める項目: 出店者の登録'],
     });
+    expect(page.startsWith('接続できています。')).toBe(true);
+    expect(page).toContain('現在の状態:');
+    expect(page).toContain('- イベント「テスト」');
+    expect(page).toContain('https://example.com/ai-edit-guide');
+    expect(page).toContain(`- APIベースURL: ${connectUrl}`);
+    expect(page).toContain(`GET ${connectUrl}/setup-status`);
+    expect(page).toContain(`${connectUrl}/summary`);
     expect(page).toContain(
-      '- APIのベースURL: https://example.com/api/ai/v1/events/event-1',
+      'APIベースURL https://example.com/api/ai/v1/events/event-1 に認証ヘッダー X-AI-Key: pta_key12345.secret-secret-secret',
     );
-    expect(page).toContain(
-      'https://example.com/api/ai/v1/events/event-1/setup-status',
-    );
-    expect(page).toContain('X-AI-Key: pta_key12345.secret-secret-secret');
-    expect(page).toContain(
-      'ベースURLには私のイベントIDが入っています。ガイド中の {eventId} はこのベースURLのイベントID部分です（下のガイドでは既に実IDに置き換え済みです）。イベントIDやURLを推測したり組み立て直したりせず、このベースURLをそのまま使ってください。',
-    );
-    expect(page).toContain('はじめの進め方（ガイド付きセットアップ）');
-    // ガイド全文入りで、{eventId} は実IDに置き換え済み
-    expect(page).toContain('Push-taro EVENT「AI編集」接続ガイド');
-    expect(page).not.toContain('/api/ai/v1/events/{eventId}');
-    expect(page).toContain('- イベントID: event-1');
+    expect(page).toContain('最初に開いてから30分以内なら何度でも開けます');
   });
 
-  it('軽い要約には接続情報とガイドURLだけ入り、ガイド全文は入らない', () => {
-    const summary = buildAiConnectSummary({
-      origin: 'https://example.com/',
-      eventId: 'event-1',
-      key: 'pta_key12345.secret-secret-secret',
-    });
-    expect(summary).toContain('- イベントID: event-1');
-    expect(summary).toContain(
-      '- APIのベースURL: https://example.com/api/ai/v1/events/event-1',
-    );
-    expect(summary).toContain(
-      'https://example.com/api/ai/v1/events/event-1/setup-status',
-    );
-    expect(summary).toContain('X-AI-Key: pta_key12345.secret-secret-secret');
-    expect(summary).toContain('https://example.com/ai-edit-guide');
-    expect(summary).toContain('ガイド付きセットアップ');
-    expect(summary).not.toContain('できること（エンドポイント）');
-    expect(summary.length).toBeLessThan(3000);
+  it('HTML包みは本文をそのまま <pre> に入れる', () => {
+    const html = wrapAiConnectPageHtml('a<b>&c');
+    expect(html).toContain('<pre>a&lt;b&gt;&amp;c</pre>');
+    expect(html).toContain('noindex, nofollow');
   });
 });

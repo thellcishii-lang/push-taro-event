@@ -37,7 +37,10 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { FieldValue } from 'firebase-admin/firestore';
 import { db } from './firebase-admin';
-import { createAiConnectLink } from './ai-connect-link';
+import {
+  clearAiConnectLinksForKey,
+  createAiConnectLink,
+} from './ai-connect-link';
 import type { EventConfig } from './event';
 import type { EventChatSettings } from './event-chat-settings';
 
@@ -392,7 +395,7 @@ export function summarizeChatSettingsDiff(
 // ─── Firestore 読み書き ───
 
 /**
- * AI編集キーを発行する。あわせて1回限り・24時間のAI連携URL
+ * AI編集キーを発行する。あわせてAI連携URL
  * トークンを作る（lib/ai-connect-link.ts）。画面へは連携URLと、
  * URLを開けないAIへ貼る接続メッセージ用のキー平文を発行直後だけ出す。
  */
@@ -475,6 +478,8 @@ export async function revokeAiEditKey(
   if (!snap.exists) return false;
   if (snap.data()?.revokedAt) return true;
   await ref.update({ revokedAt: FieldValue.serverTimestamp() });
+  // 連携URL（APIベースURL）も即停止し、暗号化キーも消す。
+  await clearAiConnectLinksForKey(keyId).catch(() => undefined);
   return true;
 }
 

@@ -1,9 +1,12 @@
 // lib/ai-connect-link.test.ts
-// AI連携URLの1回限り・24時間トークン:
+// AI連携URLのトークン（DX-taro と同じ入口）:
 // - 発行時はトークンハッシュと暗号化キーだけを保存する（平文なし）
-// - 最初の開封だけ成功し、2回目は開けない（消費と同時に暗号化キーを消す）
-// - 24時間を過ぎたら開けない
-// - キーが失効していたら開けない（消費もしない）
+// - トークンはドットの無い1文字列。旧形式（ptl_…）も読み取り互換
+// - 本文は最初に開いてから30分以内なら何度でも開ける。30分を過ぎても
+//   ベースURL接続用に開ける（bodyVisible だけ false）
+// - 発行から24時間以内に一度も開かなければ期限切れ。一度開けば
+//   24時間を過ぎてもキーが失効するまで使える
+// - キーが失効していたら開けない（開いた時刻も記録しない）
 // - キー入りURLの旧形（pta_ / pte_）はトークンとして通らない
 import { createHash } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -28,10 +31,24 @@ vi.mock('./firebase-admin', () => {
         data: () => data,
       };
     },
+    async update(data: DocData) {
+      store.set(path, { ...(store.get(path) ?? {}), ...data });
+    },
   });
-  const collectionRef = (path: string) => ({
+  const collectionRef = (path: string): any => ({
     doc: (id?: string) => docRef(`${path}/${id ?? `doc${++nextId}xxxxx`}`),
     collection: (name: string) => collectionRef(`${path}/${name}`),
+    where: (field: string, _op: string, value: unknown) => ({
+      async get() {
+        const docs = [...store.entries()]
+          .filter(
+            ([p, data]) =>
+              p.startsWith(`${path}/`) && data[field] === value,
+          )
+          .map(([p, data]) => ({ ref: docRef(p), data: () => data }));
+        return { docs };
+      },
+    }),
   });
   return {
     db: {
@@ -62,8 +79,13 @@ vi.mock('./firebase-admin', () => {
 
 import {
   AI_CONNECT_LINK_TTL_MS,
+  AI_CONNECT_PAGE_WINDOW_MS,
+  aiConnectTokenHash,
+  clearAiConnectLinksForKey,
   consumeAiConnectLink,
   createAiConnectLink,
+  encryptAiConnectKey,
+  openAiConnectLink,
   parseAiConnectToken,
 } from './ai-connect-link';
 
@@ -85,8 +107,8 @@ beforeEach(() => {
   seedOrganizerKey();
 });
 
-describe('createAiConnectLink / consumeAiConnectLink', () => {
-  it('平文を保存せず、最初の開封だけキーと所属が返る', async () => {
+describe('createAiConnectLink / openAiConnectLink', () => {
+  it('平文を保存せず、ドットの無いトークンで何度でも開ける（30分以内は本文表示可）', async () => {
     const { token, expiresAt } = await createAiConnectLink({
       kind: 'organizer',
       eventId: 'event-1',
@@ -94,7 +116,8 @@ describe('createAiConnectLink / consumeAiConnectLink', () => {
       key: ORGANIZER_KEY,
       now: NOW,
     });
-    expect(token).toMatch(/^ptl_/);
+    expect(token).not.toContain('.');
+    expect(parseAiConnectToken(token)).not.toBeNull();
     expect(new Date(expiresAt).getTime() - NOW.getTime()).toBe(
       AI_CONNECT_LINK_TTL_MS,
     );
@@ -107,21 +130,50 @@ describe('createAiConnectLink / consumeAiConnectLink', () => {
     expect(serialized).not.toContain(ORGANIZER_KEY);
     expect(serialized).not.toContain('secret-secret-secret');
 
-    const consumed = await consumeAiConnectLink(token, NOW);
-    expect(consumed).toEqual({
+    const opened = await openAiConnectLink(token, NOW);
+    expect(opened).toMatchObject({
       kind: 'organizer',
       eventId: 'event-1',
       keyId: 'key12345',
       exhibitorId: null,
       key: ORGANIZER_KEY,
+      bodyVisible: true,
     });
-    // 消費と同時に暗号化キーは消え、2回目は開けない
-    expect(store.get(saved?.[0] as string)?.encryptedKey).toBeNull();
-    expect(store.get(saved?.[0] as string)?.consumedAt).toBeTruthy();
-    expect(await consumeAiConnectLink(token, NOW)).toBeNull();
+    expect(opened?.openedAt.getTime()).toBe(NOW.getTime());
+    // 2回目も開ける（1回限りではない）。暗号文も消えない。
+    const again = await openAiConnectLink(
+      token,
+      new Date(NOW.getTime() + AI_CONNECT_PAGE_WINDOW_MS - 1),
+    );
+    expect(again?.bodyVisible).toBe(true);
+    expect(store.get(saved?.[0] as string)?.encryptedKey).toBeTruthy();
   });
 
-  it('24時間を過ぎたら開けない', async () => {
+  it('30分を過ぎると本文は出せないが、ベースURL接続用には開ける', async () => {
+    const { token } = await createAiConnectLink({
+      kind: 'organizer',
+      eventId: 'event-1',
+      keyId: 'key12345',
+      key: ORGANIZER_KEY,
+      now: NOW,
+    });
+    await openAiConnectLink(token, NOW);
+    const after = await openAiConnectLink(
+      token,
+      new Date(NOW.getTime() + AI_CONNECT_PAGE_WINDOW_MS),
+    );
+    expect(after?.key).toBe(ORGANIZER_KEY);
+    expect(after?.bodyVisible).toBe(false);
+    // 一度開けば24時間を過ぎても失効まで使える
+    const later = await openAiConnectLink(
+      token,
+      new Date(NOW.getTime() + AI_CONNECT_LINK_TTL_MS + 60_000),
+    );
+    expect(later?.key).toBe(ORGANIZER_KEY);
+    expect(later?.bodyVisible).toBe(false);
+  });
+
+  it('発行から24時間以内に一度も開かなければ期限切れ', async () => {
     const { token } = await createAiConnectLink({
       kind: 'organizer',
       eventId: 'event-1',
@@ -131,12 +183,11 @@ describe('createAiConnectLink / consumeAiConnectLink', () => {
     });
     const justBefore = new Date(NOW.getTime() + AI_CONNECT_LINK_TTL_MS - 1);
     const atExpiry = new Date(NOW.getTime() + AI_CONNECT_LINK_TTL_MS);
-    expect(await consumeAiConnectLink(token, atExpiry)).toBeNull();
-    // 期限切れ判定では消費されない（境界の確認）
-    expect(await consumeAiConnectLink(token, justBefore)).not.toBeNull();
+    expect(await openAiConnectLink(token, atExpiry)).toBeNull();
+    expect(await openAiConnectLink(token, justBefore)).not.toBeNull();
   });
 
-  it('キーが失効していたら開けず、消費もしない', async () => {
+  it('キーが失効していたら開けず、開いた時刻も記録しない', async () => {
     const { token } = await createAiConnectLink({
       kind: 'organizer',
       eventId: 'event-1',
@@ -145,12 +196,37 @@ describe('createAiConnectLink / consumeAiConnectLink', () => {
       now: NOW,
     });
     seedOrganizerKey(true);
-    expect(await consumeAiConnectLink(token, NOW)).toBeNull();
+    expect(await openAiConnectLink(token, NOW)).toBeNull();
     seedOrganizerKey(false);
-    expect(await consumeAiConnectLink(token, NOW)).not.toBeNull();
+    const opened = await openAiConnectLink(token, NOW);
+    expect(opened?.openedAt.getTime()).toBe(NOW.getTime());
+    // 失効で暗号文を消すと以後開けない
+    await clearAiConnectLinksForKey('key12345');
+    expect(await openAiConnectLink(token, NOW)).toBeNull();
   });
 
-  it('出店者キーも同じ形で開封できる', async () => {
+  it('旧形式（ptl_ドット区切り）の発行済みURLも読み取れる', async () => {
+    const oldToken = 'ptl_token12345.secret-secret-secret-secret';
+    store.set('aiConnectLinks/token12345', {
+      kind: 'organizer',
+      eventId: 'event-1',
+      keyId: 'key12345',
+      exhibitorId: null,
+      tokenHash: aiConnectTokenHash(oldToken),
+      encryptedKey: encryptAiConnectKey(oldToken, ORGANIZER_KEY),
+      expiresAt: new Date(NOW.getTime() + AI_CONNECT_LINK_TTL_MS),
+      consumedAt: null,
+    });
+    expect(parseAiConnectToken(oldToken)).toEqual({
+      tokenId: 'token12345',
+      secret: 'secret-secret-secret-secret',
+    });
+    const opened = await consumeAiConnectLink(oldToken, NOW);
+    expect(opened?.key).toBe(ORGANIZER_KEY);
+    expect(opened?.bodyVisible).toBe(true);
+  });
+
+  it('出店者キーも同じ形で開ける', async () => {
     const exhibitorKey = 'pte_event-1.key12345.secret-secret-secret';
     store.set('events/event-1/exhibitorAiKeys/key12345', {
       exhibitorId: 'shop-1',
@@ -167,14 +243,15 @@ describe('createAiConnectLink / consumeAiConnectLink', () => {
       key: exhibitorKey,
       now: NOW,
     });
-    expect(await consumeAiConnectLink(token, NOW)).toEqual({
+    expect(token).not.toContain('.');
+    expect(await openAiConnectLink(token, NOW)).toMatchObject({
       kind: 'exhibitor',
       eventId: 'event-1',
       keyId: 'key12345',
       exhibitorId: 'shop-1',
       key: exhibitorKey,
+      bodyVisible: true,
     });
-    expect(await consumeAiConnectLink(token, NOW)).toBeNull();
   });
 
   it('トークンの形が違うもの・改変されたものは開けない', async () => {
@@ -186,12 +263,11 @@ describe('createAiConnectLink / consumeAiConnectLink', () => {
       now: NOW,
     });
     expect(parseAiConnectToken(ORGANIZER_KEY)).toBeNull();
-    expect(await consumeAiConnectLink(ORGANIZER_KEY, NOW)).toBeNull();
+    expect(await openAiConnectLink(ORGANIZER_KEY, NOW)).toBeNull();
     expect(
-      await consumeAiConnectLink('pte_event-1.key12345.secret-secret-secret', NOW),
+      await openAiConnectLink('pte_event-1.key12345.secret-secret-secret', NOW),
     ).toBeNull();
-    expect(await consumeAiConnectLink(`${token}x`, NOW)).toBeNull();
-    // 改変の試行では消費されない
-    expect(await consumeAiConnectLink(token, NOW)).not.toBeNull();
+    expect(await openAiConnectLink(`${token}x`, NOW)).toBeNull();
+    expect(await openAiConnectLink(token, NOW)).not.toBeNull();
   });
 });

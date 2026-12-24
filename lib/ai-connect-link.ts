@@ -1,19 +1,26 @@
 // lib/ai-connect-link.ts
-// AI連携URL（/ai-connect/{token}）の1回限り・24時間トークン。
+// AI連携URL（/ai-connect/{token}）のトークン基盤（DX-taro と同じ入口。
+// 2026-12-24 町おこし #100〜#102 で Dola 接続確認済みの形を移植）。
 //
-// 仕様（2026-12-24 石井さん）:
-// - キー発行時に画面へ出るのは、キーそのものではなく別トークンの
-//   連携URL。連携するAIが最初に開いた1回だけ、説明・ベースURL・
-//   キーが全て入ったページが返る。
-// - 発行から24時間で期限切れ。開封済み・期限切れ・失効済みキーの
-//   リンクは、理由を区別しない同じ404で何も明かさない。
-// - トークンはハッシュだけを保存する。キー平文は、トークンから
-//   導いた鍵で暗号化して保存し（DBだけ漏れても復号できない。
-//   検索用ハッシュと暗号鍵は用途を分けて導くので、ハッシュから
-//   暗号鍵は作れない）、開封時に消す。
-// - 開封（消費）はトランザクションで原子的に行う。同時に開かれても
-//   成功するのは1つだけ。HEAD / プリフェッチでは消費しない
-//   （app/ai-connect/[key]/route.ts 側で弾く）。
+// 仕様:
+// - 連携URL自体が API ベースURL。続きにパス（/setup-status 等）を
+//   付けて叩く形で、認証ヘッダーは不要（URL自体が鍵。サーバー側で
+//   キーを復号して内部APIへ中継する。中継は
+//   app/ai-connect/[key]/[...path]/route.ts）。
+// - ページ本文は最初に開いてから30分以内なら何度でも開ける。30分を
+//   過ぎると本文（キー入り）は表示されなくなるが、ベースURLでの接続は
+//   キーが失効するまで使える。発行から24時間以内に一度も開かれなければ
+//   期限切れ（理由を区別しない同じ404）。
+// - トークンはドットの無い base64url 1文字列（tokenId と秘密を包む。
+//   リンク解析で切れない形）。旧形式（ptl_{tokenId}.{secret}）も
+//   読み取りだけ受け付ける。トークンはハッシュだけを保存する。
+// - キー平文は、トークンから導いた鍵で暗号化して保存する（DBだけ
+//   漏れても復号できない。検索用ハッシュと暗号鍵は用途を分けて導く
+//   ので、ハッシュから暗号鍵は作れない）。ベースURL中継で毎回使うため
+//   開封では消さず、キーの失効で即停止する（失効時に暗号文も消す）。
+// - 最初に開いた時刻（openedAt）はトランザクションで1回だけ記録する
+//   （30分の本文表示猶予の起点）。HEAD / プリフェッチでは記録しない
+//   （route.ts 側で弾く）。
 //
 // データ配置: aiConnectLinks/{tokenId}（トップレベル。トークンに
 // tokenId が入るので、コレクショングループ検索や索引は不要）
@@ -29,19 +36,29 @@ import { db } from './firebase-admin';
 
 export const AI_CONNECT_LINKS_COLLECTION = 'aiConnectLinks';
 
-/** 連携URLの有効期間（発行から24時間）。 */
+/** 連携URLを最初に開くまでの有効期間（発行から24時間）。 */
 export const AI_CONNECT_LINK_TTL_MS = 24 * 60 * 60 * 1000;
+
+/** ページ本文を表示する猶予（最初に開いてから30分）。 */
+export const AI_CONNECT_PAGE_WINDOW_MS = 30 * 60 * 1000;
 
 export type AiConnectLinkKind = 'organizer' | 'exhibitor';
 
-export interface ConsumedAiConnectLink {
+export interface OpenedAiConnectLink {
   kind: AiConnectLinkKind;
   eventId: string;
   keyId: string;
   exhibitorId: string | null;
-  /** 開封で初めて明かされるAPIキー平文。 */
+  /** 復号したキー平文（本文表示猶予内と内部中継でのみ使う）。 */
   key: string;
+  /** 最初に開いた時刻（30分の本文表示猶予の起点）。 */
+  openedAt: Date;
+  /** ページ本文（キー入り）を表示してよい期間内か。 */
+  bodyVisible: boolean;
 }
+
+/** 旧名の互換エイリアス。 */
+export type ConsumedAiConnectLink = OpenedAiConnectLink;
 
 interface EncryptedKey {
   iv: string;
@@ -50,16 +67,43 @@ interface EncryptedKey {
 }
 
 /**
- * トークン文字列 `ptl_<tokenId>.<secret>` を分解する（純粋関数）。
- * 形が合わなければ null。キー（pta_ / pte_）はここでは通らない
- * （キー入りURLの旧形は開けない）。
+ * トークン文字列を分解する（純粋関数）。新形式はドットの無い
+ * base64url 1文字列（[tokenId, secret] の JSON を包む）。旧形式
+ * `ptl_<tokenId>.<secret>` も読み取りだけ受け付ける。形が合わなければ
+ * null。キー（pta_ / pte_）はここでは通らない。
  */
 export function parseAiConnectToken(
   presented: unknown,
 ): { tokenId: string; secret: string } | null {
   if (typeof presented !== 'string') return null;
+  const token = presented.trim();
+  if (!token || token.length > 600 || /\s/.test(token)) return null;
+  if (!token.includes('.')) {
+    if (!/^[A-Za-z0-9_-]+$/.test(token)) return null;
+    let decoded: unknown;
+    try {
+      decoded = JSON.parse(Buffer.from(token, 'base64url').toString('utf8'));
+    } catch {
+      return null;
+    }
+    if (!Array.isArray(decoded) || decoded.length !== 2) return null;
+    const [tokenId, secret] = decoded as unknown[];
+    if (typeof tokenId !== 'string' || typeof secret !== 'string') {
+      return null;
+    }
+    if (!/^[A-Za-z0-9_-]{8,64}$/.test(tokenId)) return null;
+    if (!/^[A-Za-z0-9_-]{16,128}$/.test(secret)) return null;
+    // 正規形だけ受ける（同じ内容の別表記を弾く）。
+    const canonical = Buffer.from(
+      JSON.stringify([tokenId, secret]),
+      'utf8',
+    ).toString('base64url');
+    if (canonical !== token) return null;
+    return { tokenId, secret };
+  }
+  // 旧形式（ドット区切り）: 発行済みURLの読み取り互換だけ残す。
   const match = /^ptl_([A-Za-z0-9_-]{8,64})\.([A-Za-z0-9_-]{16,128})$/.exec(
-    presented.trim(),
+    token,
   );
   if (!match) return null;
   return { tokenId: match[1], secret: match[2] };
@@ -145,7 +189,7 @@ function toDate(value: unknown): Date | null {
 /**
  * 連携URLのトークンを発行する。平文トークンはこの戻り値で1回だけ
  * 返す（画面でURLとして表示し、コピーしたら表示は消える）。
- * キー平文は暗号化して保存し、開封時に消す。
+ * キー平文は暗号化して保存し、ベースURL中継で使う（失効時に消す）。
  */
 export async function createAiConnectLink(input: {
   kind: AiConnectLinkKind;
@@ -158,7 +202,10 @@ export async function createAiConnectLink(input: {
   const now = input.now ?? new Date();
   const ref = db.collection(AI_CONNECT_LINKS_COLLECTION).doc();
   const secret = randomBytes(32).toString('base64url');
-  const token = `ptl_${ref.id}.${secret}`;
+  // ドットの無い1文字列にする（リンク解析で切れない形。DX-taro と同じ）。
+  const token = Buffer.from(JSON.stringify([ref.id, secret]), 'utf8').toString(
+    'base64url',
+  );
   const expiresAt = new Date(now.getTime() + AI_CONNECT_LINK_TTL_MS);
   await ref.set({
     kind: input.kind,
@@ -169,22 +216,25 @@ export async function createAiConnectLink(input: {
     encryptedKey: encryptAiConnectKey(token, input.key),
     createdAt: FieldValue.serverTimestamp(),
     expiresAt: Timestamp.fromDate(expiresAt),
+    openedAt: null,
+    // 旧仕様（1回限り）の残置項目。新規発行では常に null。
     consumedAt: null,
   });
   return { token, expiresAt: expiresAt.toISOString() };
 }
 
 /**
- * 連携URLを開封する（消費する）。有効な未開封トークンのときだけ、
- * キー平文と所属を返す。開封済み・期限切れ・失効済み・不一致は
- * すべて null（呼び出し側は理由を区別しない404にする）。
- * 判定と消費はトランザクションで原子的に行い、同時に開かれても
- * 成功するのは1つだけ。消費と同時に暗号化キーは消す。
+ * 連携URLを開く（ページ表示・API中継の共通入口）。有効なトークンの
+ * ときだけ、キー平文と所属を返す。未開封のまま24時間経過・失効済み・
+ * 不一致はすべて null（呼び出し側は理由を区別しない404にする）。
+ * 最初に開いた時刻はトランザクションで1回だけ記録し、本文表示猶予
+ * （最初に開いてから30分）の判定に使う。猶予を過ぎてもベースURLでの
+ * 接続はキーが失効するまで使えるため、暗号文は消さない。
  */
-export async function consumeAiConnectLink(
+export async function openAiConnectLink(
   presented: string | null | undefined,
   now: Date = new Date(),
-): Promise<ConsumedAiConnectLink | null> {
+): Promise<OpenedAiConnectLink | null> {
   const token = typeof presented === 'string' ? presented.trim() : '';
   const parsed = parseAiConnectToken(token);
   if (!parsed) return null;
@@ -196,9 +246,13 @@ export async function consumeAiConnectLink(
     if (!snap.exists) return null;
     const data = snap.data() ?? {};
     if (!hashMatches(aiConnectTokenHash(token), data.tokenHash)) return null;
-    if (data.consumedAt) return null;
-    const expiresAt = toDate(data.expiresAt);
-    if (!expiresAt || expiresAt.getTime() <= now.getTime()) return null;
+    // 旧仕様で開封済み（consumedAt）のものは、その時刻を開いた時刻と
+    // みなす（暗号文が消えている旧ドキュメントは下の復号で落ちる）。
+    const openedAt = toDate(data.openedAt) ?? toDate(data.consumedAt);
+    if (!openedAt) {
+      const expiresAt = toDate(data.expiresAt);
+      if (!expiresAt || expiresAt.getTime() <= now.getTime()) return null;
+    }
     const kind = data.kind;
     const eventId = typeof data.eventId === 'string' ? data.eventId : '';
     const keyId = typeof data.keyId === 'string' ? data.keyId : '';
@@ -211,7 +265,7 @@ export async function consumeAiConnectLink(
     const key = decryptAiConnectKey(token, data.encryptedKey);
     if (!key) return null;
 
-    // 紐づくキーが今も有効か確認する（失効したら連携URLも開けない）。
+    // 紐づくキーが今も有効か確認する（失効したら連携URLも使えない）。
     const keyRef = db
       .collection('events')
       .doc(eventId)
@@ -233,10 +287,38 @@ export async function consumeAiConnectLink(
     const secretHash = createHash('sha256').update(secret).digest('hex');
     if (!hashMatches(secretHash, keyData.hash)) return null;
 
-    tx.update(linkRef, {
-      consumedAt: Timestamp.fromDate(now),
-      encryptedKey: null,
-    });
-    return { kind, eventId, keyId, exhibitorId, key };
+    const firstOpenedAt = openedAt ?? now;
+    if (!openedAt) {
+      tx.update(linkRef, { openedAt: Timestamp.fromDate(now) });
+    }
+    return {
+      kind,
+      eventId,
+      keyId,
+      exhibitorId,
+      key,
+      openedAt: firstOpenedAt,
+      bodyVisible:
+        now.getTime() - firstOpenedAt.getTime() < AI_CONNECT_PAGE_WINDOW_MS,
+    };
   });
+}
+
+/** 旧名の互換エイリアス（消費はしない）。 */
+export const consumeAiConnectLink = openAiConnectLink;
+
+/**
+ * キー失効時に、そのキーに紐づく連携URLの暗号化キーを消す
+ * （ベースURLでの接続も即停止する。判定側でも失効を見る二重の守り）。
+ * 単一フィールド検索なので索引追加は不要。失敗しても失効自体は
+ * 止めない（呼び出し側で握る）。
+ */
+export async function clearAiConnectLinksForKey(keyId: string): Promise<void> {
+  const snap = await db
+    .collection(AI_CONNECT_LINKS_COLLECTION)
+    .where('keyId', '==', keyId)
+    .get();
+  await Promise.all(
+    snap.docs.map((doc) => doc.ref.update({ encryptedKey: null })),
+  );
 }

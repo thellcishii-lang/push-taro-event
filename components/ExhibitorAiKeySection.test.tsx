@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 // components/ExhibitorAiKeySection.test.tsx
-// 自分専用AIキーの発行エリア: 発行するとAI連携URLと実キー入りの
-// 接続メッセージがその場で1回だけ出て、注意書きが指定文のとおり
-// 出て、各コピーでその表示が消え（URLコピー後もメッセージは残り）、キー一覧に
+// 自分専用AIキーの発行エリア: 発行するとAI連携URLだけがその場で
+// 1回だけ出て、注意書き（30分仕様）が指定文のとおり
+// 出て、コピーでその表示が消え、キー一覧に
 // 反映されること、失効ボタンで失効APIが呼ばれることを守る。
 import { describe, it, vi, beforeEach, expect } from 'vitest';
 import React, { act } from 'react';
@@ -45,8 +45,7 @@ async function callApi(path: string, init?: RequestInit): Promise<unknown> {
     ];
     return {
       keyId: 'key12345',
-      key: 'pte_event-1.key12345.secret-secret-secret',
-      connectToken: 'ptl_token12345.secret-secret-secret',
+      connectToken: 'token12345secret',
     };
   }
   if (method === 'DELETE') {
@@ -87,7 +86,7 @@ describe('ExhibitorAiKeySection', () => {
     await act(async () => root.unmount());
   });
 
-  it('発行すると連携URLと接続メッセージが出て、各コピーで消え、一覧に有効なキーが並ぶ', async () => {
+  it('発行すると連携URLだけが出て、コピーで消え、一覧に有効なキーが並ぶ', async () => {
     const writeText = vi.fn(async (_text: string) => {});
     Object.defineProperty(navigator, 'clipboard', {
       value: { writeText },
@@ -105,22 +104,14 @@ describe('ExhibitorAiKeySection', () => {
       await new Promise((r) => setTimeout(r, 0));
     });
     expect(container.textContent).toContain(
-      '/ai-connect/ptl_token12345.secret-secret-secret',
+      '/ai-connect/token12345secret',
     );
     expect(container.textContent).toContain('連携URLをコピー');
-    expect(container.textContent).toContain('連携するAIにこのURLをコピーして渡して下さい。連携用URLは1度だけ開けるリンクで、発行から24時間で期限切れになります。コピーしたら表示されなくなります。くれぐれも、他の人には渡さないで下さい。');
-    // URLを開けないAIへの予備: 実キー入りの接続メッセージ
-    expect(container.textContent).toContain('URLを開けないAIには');
-    expect(container.textContent).toContain('接続メッセージ');
-    expect(container.textContent).toContain('文章をすべてコピー');
-    const messageArea = container.querySelector('textarea');
-    expect(messageArea).not.toBeNull();
-    expect(messageArea?.value).toContain('/api/ai/guide');
-    expect(messageArea?.value).toContain('イベントID: event-1');
-    expect(messageArea?.value).toContain('/api/ai/v1/me');
-    expect(messageArea?.value).toContain(
-      'X-AI-Key: pte_event-1.key12345.secret-secret-secret',
-    );
+    expect(container.textContent).toContain('連携するAIにこのURLをコピーして渡して下さい。連携用URLは、最初に開いてから30分以内なら何度でも開けます。発行から24時間以内に開いて下さい。コピーしたら表示されなくなります。くれぐれも、他の人には渡さないで下さい。');
+    // 接続メッセージ・キーは画面に出さない
+    expect(container.textContent).not.toContain('接続メッセージ');
+    expect(container.textContent).not.toContain('X-AI-Key:');
+    expect(container.querySelector('textarea')).toBeNull();
     const copyUrlButton = [...container.querySelectorAll('button')].find(
       (b) => b.textContent === '連携URLをコピー',
     );
@@ -130,27 +121,12 @@ describe('ExhibitorAiKeySection', () => {
     });
     expect(writeText).toHaveBeenCalledWith(
       expect.stringContaining(
-        '/ai-connect/ptl_token12345.secret-secret-secret',
+        '/ai-connect/token12345secret',
       ),
     );
-    // URLはコピーしたら消えるが、接続メッセージは予備として残る
+    // URLはコピーしたら消える
     expect(container.textContent).not.toContain('/ai-connect/');
     expect(container.textContent).not.toContain('連携URLをコピー');
-    expect(container.textContent).toContain('接続メッセージ');
-    const copyAllButton = [...container.querySelectorAll('button')].find(
-      (b) => b.textContent === '文章をすべてコピー',
-    );
-    expect(copyAllButton).toBeDefined();
-    await act(async () => {
-      copyAllButton!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    });
-    expect(writeText).toHaveBeenCalledWith(
-      expect.stringContaining(
-        'X-AI-Key: pte_event-1.key12345.secret-secret-secret',
-      ),
-    );
-    expect(container.textContent).not.toContain('接続メッセージ');
-    expect(container.querySelector('textarea')).toBeNull();
     expect(container.textContent).toContain('有効');
     expect(container.textContent).toContain('失効する');
     await act(async () => root.unmount());

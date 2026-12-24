@@ -6,10 +6,13 @@
 // 主催者は自分の AI に「このURLを読んで接続して」と渡すだけ。
 // ガイドは公開ページ（/ai-edit-guide）で text/plain の Markdown として
 // 配る。キー自体は載せない（キーは接続URL・接続メッセージでのみ渡す）。
-// キー発行時に出るAI連携URL（/ai-connect/{token}、buildAiConnectPage）は
-// 1回限り・24時間で、開くと説明・実イベントID入りのベースURL・キーが
-// 全て入っている。URLを開けない・開いても読めないAI向けに、実キー入りの
-// 接続メッセージ（buildAiEditConnectionMessage）も発行直後に画面へ出す。
+// キー発行時に出るAI連携URL（/ai-connect/{token}）は DX-taro と同じ
+// 入口の形（2026-12-24 町おこしで Dola 接続確認済み）: URL自体が
+// API ベースURLで、続きにパスを付けて叩く（認証ヘッダー不要）。
+// ページ本文は最初に開いてから30分以内なら何度でも開け、30分を過ぎると
+// 本文は表示されなくなるが、ベースURLでの接続はキーが失効するまで使える。
+// ヘッダーを付けられる環境向けに、従来のベースURL＋キーの形も本文に併記する。
+// 画面に出すのは連携URLだけ（接続メッセージの予備表示は無い）。
 // 出店者の自分専用キー向けの章は E3 の独立ガイド
 // （lib/exhibitor-ai-guide.ts、GET /api/ai/guide）にも置き、ここでは
 // 主催者向けに要約と案内を載せる。
@@ -62,10 +65,12 @@ export function buildAiEditGuide(origin: string): string {
 
 ## 接続方法
 
-- すべてのリクエストに、ヘッダ \`X-AI-Key: ＜主催者から受け取ったAI編集キー＞\` を付けてください。AI編集キーは \`pta_\` で始まります（チャット用キー \`ptc_\` や出店者の自分専用キー \`pte_\` では接続できません）。
-- URL の \`{eventId}\` は、主催者のイベントIDに置き換えてください（主催者に確認してください）。
+- 接続は2つの形があります。どちらも同じAPIです。
+  - **連携URL形式（基本）**: 主催者から受け取った連携URL自体が API のベースURLです。その続きにパスを付けて叩いてください（例: 連携URL + \`/setup-status\`）。認証ヘッダーは不要です（URL自体が鍵です）。このガイド中の URL の \`/api/ai/v1/events/{eventId}/\` より後ろ（\`setup-status\`、\`event-settings\` など）を、連携URLの続きに付けてください。現状まとめ（ガイドのベースURLそのもの）は連携URL + \`/summary\` です。
+  - **ヘッダー形式**: ヘッダーを付けられる環境では、連携URLのページに書かれた API のベースURL（実イベントID入り）に、すべてのリクエストでヘッダ \`X-AI-Key: ＜AI編集キー＞\` を付けて叩いても同じです。AI編集キーは \`pta_\` で始まります（チャット用キー \`ptc_\` や出店者の自分専用キー \`pte_\` では接続できません）。このガイド中の URL の \`{eventId}\` は、そのベースURLのイベントID部分にあたります（ガイドのURLは全イベント共通の汎用版です）。
+- イベントIDやベースURLを推測・組み立て直さないでください。IDが違うと 404（イベントが見つかりません）になります。連携URLが手元に無い、またはベースURLが分からない場合は、主催者に管理画面（設定のAI設定）で「AI連携URLを発行する」から新しい連携URLを発行して、コピーして渡してもらってください。連携URLのページ本文は最初に開いてから30分以内なら何度でも開けます。30分を過ぎると本文は表示されなくなりますが、ベースURLでの接続はキーが失効するまで使えます。ベースURLはこの会話の中で保持してください。
 - リクエスト・レスポンスは JSON です（このガイドだけはテキストです）。
-- まずは現状まとめ（GET ${ep.summary}）を取得して、イベントの状態と各コンテンツの件数、出店者の一覧を把握してから編集してください。
+- まずはセットアップ状況（連携URL + \`/setup-status\`、ヘッダー形式では GET ${ep.setupStatus}）を取得して、どこまで出来ていて何が残っているかを把握してから編集してください。
 
 ## はじめの進め方（ガイド付きセットアップ）
 
@@ -148,19 +153,60 @@ export function buildAiEditGuide(origin: string): string {
 }
 
 /**
- * 主催者が自分の AI に一度だけ渡す「接続メッセージ」を組み立てる
- * （純粋関数）。ガイドURLとイベントIDとキーを1つの文にまとめる。
- * キーは発行直後だけ差し込める。
+ * 連携URL（/ai-connect/{token}）を開いたときに返す本文（純粋関数）。
+ * DX-taro と同じ入口の文面: 接続できていること、現在の状態、ガイドURL、
+ * APIベースURL＝連携URL自体（続きにパス、ヘッダー不要）、最初の一手
+ * （GET {連携URL}/setup-status）、ヘッダー形式の代替（従来ベースURL＋
+ * 実キー）、ガイド付きセットアップの指示、30分の本文表示猶予の注意。
+ * connectUrl が無い場合は従来の接続メッセージ（ヘッダー形式のみ）。
  */
 export function buildAiEditConnectionMessage(input: {
   origin: string;
   eventId: string;
   key: string | null;
+  connectUrl?: string;
+  /**
+   * 現在の状態（セットアップ状況の要約など）。本文の頭に入れる:
+   * 続きのパスを叩けない AI でも、開くだけで現状が分かる形
+   * （DX-taro の教訓、2026-12-24）。
+   */
+  currentState?: string[];
 }): string {
   const root = input.origin.replace(/\/+$/, '');
   const guideUrl = `${root}/ai-edit-guide`;
   const ep = aiEditEndpoints(root, input.eventId);
   const keyPart = input.key ?? '＜管理画面で発行したキー＞';
+  if (input.connectUrl) {
+    const connectUrl = input.connectUrl.replace(/\/+$/, '');
+    return [
+      '接続できています。Push-taro EVENT AI窓口につながりました。',
+      ...(input.currentState && input.currentState.length > 0
+        ? ['', '現在の状態:', ...input.currentState.map((line) => `- ${line}`)]
+        : []),
+      '',
+      '私のイベント（Push-taro EVENT）の運用をお願いします。',
+      '',
+      'まず、次の「AI編集 接続ガイド」を読んで、接続方法とルールを把握してください。',
+      guideUrl,
+      '',
+      '接続に使う情報は次のとおりです。',
+      `- イベントID: ${input.eventId}`,
+      `- APIベースURL: ${connectUrl}`,
+      '',
+      'このベースURLの続きにパスを付けて叩いてください。認証ヘッダーは不要です（URL自体が鍵です）。',
+      `まず GET ${connectUrl}/setup-status を叩いて、セットアップ状況（どこまで出来ていて何が残っているか）を確認してください。`,
+      'ガイド中のURLの /api/ai/v1/events/{eventId}/ より後ろ（setup-status、event-settings など）を、このベースURLの続きに付けてください。現状まとめは ' +
+        `${connectUrl}/summary` +
+        ' です。イベントIDやURLを推測したり組み立て直したりせず、このベースURLをそのまま使ってください。',
+      '',
+      `ヘッダーを付けられる環境では、代わりに APIベースURL ${ep.summary} に認証ヘッダー X-AI-Key: ${keyPart} を付けて叩いても同じです。`,
+      '',
+      'そのうえで、ガイドの「はじめの進め方（ガイド付きセットアップ）」のとおり、私に1つずつ質問して進めてください。私の仕事は質問に答えることと画像を渡すことだけにしてください。',
+      '進め方や内容でわからないことがあれば、私に聞いてください。',
+      '',
+      '※このAI連携URLは、最初に開いてから30分以内なら何度でも開けます。上のAPIベースURLを控えてください。30分を過ぎるとこの本文は表示されなくなりますが、ベースURLでの接続はキーが失効するまで使えます。',
+    ].join('\n');
+  }
   return [
     '私のイベント（Push-taro EVENT）の運用をお願いします。',
     '',
@@ -183,10 +229,10 @@ export function buildAiEditConnectionMessage(input: {
 }
 
 /**
- * AI連携URLを組み立てる（純粋関数）。引数はキーではなく1回限り・
- * 24時間の連携トークン（lib/ai-connect-link.ts）。主催者・出店者は
- * これをコピーして自分の AI に渡す。AI がこのURLを開くと、説明・
- * ベースURL・キーが返る（app/ai-connect/[key]/route.ts）。
+ * AI連携URLを組み立てる（純粋関数）。引数はキーではなく連携トークン
+ * （lib/ai-connect-link.ts）。主催者・出店者はこれをコピーして自分の
+ * AI に渡すだけでよく、このURL自体が API ベースURLになる。
+ * キーと同じ扱いにする。
  */
 export function buildAiConnectUrl(origin: string, key: string): string {
   const root = origin.replace(/\/+$/, '');
@@ -194,99 +240,28 @@ export function buildAiConnectUrl(origin: string, key: string): string {
 }
 
 /**
- * 連携URL（/ai-connect/{token}）を開いたときに返す接続情報の冒頭
- * （純粋関数）。includeGuide が true のときはガイド全文を下に続ける前提の
- * 文面、false のときはガイドURLを先に読むよう案内する軽い文面になる
- * （HTMLで返すとき用。取得側が大きな本文で失敗しないようにする）。
+ * 連携URLページ本文（接続メッセージそのまま）を、HTML しか読めない取得系
+ * （text/plain を落とす AI のブラウズ機能など）向けに最小の HTML で
+ * 包む（純粋関数）。本文は <pre> にそのまま入れるだけなので、
+ * 接続情報の文面は平文版と完全に同じ。スクリプト・外部参照は無い。
  */
-function buildAiConnectHeader(input: {
-  origin: string;
-  eventId: string;
-  key: string;
-  includeGuide: boolean;
-}): string {
-  const root = input.origin.replace(/\/+$/, '');
-  const ep = aiEditEndpoints(root, input.eventId);
-  const guideNote = input.includeGuide
-    ? ' （ガイド全文はこのページの下にも載せています）'
-    : ' （まずこのガイドを読んでください）';
-  const lines = [
-    '# Push-taro EVENT AI接続ページ',
+export function wrapAiConnectPageHtml(pageText: string): string {
+  const escaped = pageText
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+  return [
+    '<!doctype html>',
+    '<html lang="ja">',
+    '<head>',
+    '<meta charset="utf-8">',
+    '<meta name="robots" content="noindex, nofollow">',
+    '<meta name="referrer" content="no-referrer">',
+    '</head>',
+    '<body>',
+    `<pre>${escaped}</pre>`,
+    '</body>',
+    '</html>',
     '',
-    '私のイベント（Push-taro EVENT）の運用をお願いします。',
-    'このページには、接続に必要な説明・APIのベースURL・キーが全て入っています。',
-    '',
-    '## 接続情報',
-    '',
-    `- イベントID: ${input.eventId}`,
-    `- APIのベースURL: ${ep.summary}`,
-    `- セットアップ状況（最初に取得するURL）: ${ep.setupStatus}`,
-    `- AI編集キー（すべてのリクエストに、ヘッダ「X-AI-Key: ${input.key}」を付けてください）`,
-    `- 接続ガイドURL: ${root}/ai-edit-guide${guideNote}`,
-    '',
-    input.includeGuide
-      ? 'ベースURLには私のイベントIDが入っています。ガイド中の {eventId} はこのベースURLのイベントID部分です（下のガイドでは既に実IDに置き換え済みです）。イベントIDやURLを推測したり組み立て直したりせず、このベースURLをそのまま使ってください。'
-      : 'ベースURLには私のイベントIDが入っています。ガイド中の {eventId} はこのベースURLのイベントID部分です。イベントIDやURLを推測したり組み立て直したりせず、このベースURLをそのまま使ってください。',
-    '',
-    '## 最初にやること',
-    '',
-  ];
-  if (!input.includeGuide) {
-    lines.push(
-      `1. まず接続ガイド（${root}/ai-edit-guide）を読んで、接続方法とルールを把握してください。`,
-      `2. 次にセットアップ状況（GET ${ep.setupStatus}、ヘッダ「X-AI-Key」付き）を取得して、どこまで出来ていて何が残っているかを把握してください。`,
-      '3. そのうえで、ガイドの「はじめの進め方（ガイド付きセットアップ）」のとおり、私に1つずつ質問して進めてください。私の仕事は質問に答えることと画像を渡すことだけにしてください。',
-      '4. 進め方や内容でわからないことがあれば、私に聞いてください。',
-    );
-  } else {
-    lines.push(
-      `1. まずセットアップ状況（GET ${ep.setupStatus}、ヘッダ「X-AI-Key」付き）を取得して、どこまで出来ていて何が残っているかを把握してください。`,
-      '2. そのうえで、下のガイドの「はじめの進め方（ガイド付きセットアップ）」のとおり、私に1つずつ質問して進めてください。私の仕事は質問に答えることと画像を渡すことだけにしてください。',
-      '3. 進め方や内容でわからないことがあれば、私に聞いてください。',
-    );
-  }
-  lines.push(
-    '',
-    '## セキュリティ',
-    '',
-    '- この接続URLとキーは他人に教えないでください。漏れた可能性がある場合は、私が管理画面からキーを失効して新しいキーを発行します（失効するとこのURLも開けなくなります）。',
-    '- キーはこのイベントにだけ効きます。',
-    '',
-    '---',
-    '',
-  );
-  return lines.join('\n');
-}
-
-/**
- * 連携URLを開いたときに返すページ本文（text/plain の Markdown、
- * 純粋関数）。接続情報（実イベントID入りのベースURL・キー・
- * setup-status の最初の一手・ガイド付きセットアップの指示）と
- * ガイド全文（{eventId} は実IDに置き換え済み）を1ページにまとめる。
- */
-export function buildAiConnectPage(input: {
-  origin: string;
-  eventId: string;
-  key: string;
-}): string {
-  const root = input.origin.replace(/\/+$/, '');
-  const guide = buildAiEditGuide(root).replaceAll(
-    '{eventId}',
-    encodeURIComponent(input.eventId),
-  );
-  return buildAiConnectHeader({ ...input, includeGuide: true }) + guide;
-}
-
-/**
- * 連携URLをHTMLで返すときの軽い本文（純粋関数）。ガイド全文は載せず、
- * 接続情報とガイドURL・最初の一手だけにする。大きな本文を取得側が
- * 読み切れずに失敗する形を避けるためで、内容は接続メッセージと同じ
- * 順序（ガイド → setup-status → ガイド付きセットアップ）で進める。
- */
-export function buildAiConnectSummary(input: {
-  origin: string;
-  eventId: string;
-  key: string;
-}): string {
-  return buildAiConnectHeader({ ...input, includeGuide: false });
+  ].join('\n');
 }
